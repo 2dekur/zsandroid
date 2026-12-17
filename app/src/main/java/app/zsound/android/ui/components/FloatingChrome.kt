@@ -1,6 +1,8 @@
 package app.zsound.android.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -13,8 +15,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,14 +56,17 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,10 +88,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zsound.android.model.Track
 import app.zsound.android.model.sizedThumb
+import app.zsound.android.player.PlaybackClockState
 import app.zsound.android.ui.theme.GlassSurface
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.viewmodel.RootTab
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -359,23 +370,56 @@ fun OfflineModeBanner(
 fun FloatingMiniPlayer(
     track: Track,
     isPlaying: Boolean,
-    isLoading: Boolean,
-    progress: Float,
     isLiked: Boolean,
+    clockState: StateFlow<PlaybackClockState>,
     isOffline: Boolean = false,
     localCoverFile: File? = null,
     palette: ZSPalette,
     onOpenFullPlayer: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val dragX = remember { Animatable(0f) }
+
     GlassSurface(
         palette = palette,
         cornerRadius = 18.dp,
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { translationX = dragX.value }
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragX.snapTo((dragX.value + dragAmount * 0.45f).coerceIn(-160f, 160f))
+                        }
+                    },
+                    onDragEnd = {
+                        val delta = dragX.value
+                        scope.launch {
+                            dragX.animateTo(0f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+                        }
+                        if (delta < -65f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNext()
+                        } else if (delta > 65f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrevious()
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dragX.animateTo(0f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+                        }
+                    }
+                )
+            }
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onOpenFullPlayer()
@@ -385,7 +429,7 @@ fun FloatingMiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncImage(
@@ -393,16 +437,16 @@ fun FloatingMiniPlayer(
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(palette.cardFillStrong)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
                         color = palette.textPrimary,
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -431,7 +475,7 @@ fun FloatingMiniPlayer(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleLike()
                     },
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -440,50 +484,68 @@ fun FloatingMiniPlayer(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+                Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onTogglePlayPause()
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(palette.cardFillStrong)
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = palette.textPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(110)) + scaleIn(initialScale = 0.78f)) togetherWith
+                                (fadeOut(tween(90)) + scaleOut(targetScale = 0.78f))
+                        },
+                        label = "miniPlayPause"
+                    ) { playing ->
                         Icon(
-                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Lecture",
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Lecture",
                             tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(23.dp)
                         )
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(Color.White.copy(alpha = 0.08f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(palette.accent, palette.accentLight)
-                            )
-                        )
-                )
-            }
+            MiniPlayerProgressBar(
+                clockState = clockState,
+                fallbackDurationSec = track.seconds.toDouble(),
+                palette = palette
+            )
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    clockState: StateFlow<PlaybackClockState>,
+    fallbackDurationSec: Double,
+    palette: ZSPalette
+) {
+    val clock by clockState.collectAsState()
+    val dur = clock.durationSec.coerceAtLeast(fallbackDurationSec).coerceAtLeast(1.0)
+    val progress = (clock.currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .fillMaxHeight()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(palette.accent, palette.accentLight)
+                    )
+                )
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package app.zsound.android.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -36,6 +37,7 @@ enum class CollectionKind {
         }
 }
 
+@Immutable
 @Serializable
 data class TrackArtist(
     val name: String,
@@ -81,6 +83,7 @@ object ArtistParser {
     }
 }
 
+@Immutable
 @Serializable
 data class Track(
     val id: String,
@@ -107,6 +110,7 @@ data class Track(
         }
 }
 
+@Immutable
 @Serializable
 data class CollectionItem(
     val id: String,
@@ -257,6 +261,7 @@ object ZSEditorial {
     }
 }
 
+@Immutable
 @Serializable
 data class Shelf(
     val id: String,
@@ -287,6 +292,7 @@ data class ArtistPage(
     val shelves: List<Shelf>
 )
 
+@Immutable
 @Serializable
 data class MoodItem(
     val title: String,
@@ -296,6 +302,7 @@ data class MoodItem(
     val id: String get() = params.ifEmpty { title }
 }
 
+@Immutable
 data class MoodGroup(
     val title: String,
     val items: List<MoodItem>
@@ -303,6 +310,7 @@ data class MoodGroup(
     val id: String get() = title
 }
 
+@Immutable
 data class SearchResults(
     val top: CollectionItem?,
     val songs: List<Track>,
@@ -311,9 +319,11 @@ data class SearchResults(
     val playlists: List<CollectionItem>
 )
 
+@Immutable
 @Serializable
 data class LyricLine(val id: Int, val timeSeconds: Double, val text: String)
 
+@Immutable
 @Serializable
 data class LyricsResult(val synced: List<LyricLine>?, val plain: String?)
 
@@ -344,6 +354,7 @@ data class ResolvedStream(
     val durationSeconds: Double? = null
 )
 
+@Immutable
 data class StreamMeta(
     val requestedQuality: AudioQuality,
     val effectiveQuality: AudioQuality,
@@ -365,6 +376,7 @@ data class StreamMeta(
         }
 }
 
+@Immutable
 @Serializable
 data class PlaySource(
     val title: String,
@@ -372,6 +384,7 @@ data class PlaySource(
     val id: String? = null
 )
 
+@Immutable
 @Serializable
 data class LocalPlaylist(
     val id: String,
@@ -460,6 +473,7 @@ enum class AppThemeMode(val title: String, val subtitle: String) {
     ZSOUND("Zsound Bleu", "Bleu nuit signature & reflets Zsound")
 }
 
+@Immutable
 data class ZSMix(
     val id: String,
     val index: Int,
@@ -470,6 +484,7 @@ data class ZSMix(
     val accentHex: String
 )
 
+@Immutable
 @Serializable
 data class OfflineTrackEntry(
     val track: Track,

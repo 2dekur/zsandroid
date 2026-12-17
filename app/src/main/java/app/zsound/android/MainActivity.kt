@@ -424,20 +424,19 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
             )
             val currentTrack = playerState.current
             if (currentTrack != null && !fullPlayerOpen) {
-                val dur = playerState.durationSec.coerceAtLeast(currentTrack.seconds.toDouble()).coerceAtLeast(1.0)
-                val progress = (playerState.currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
                 FloatingMiniPlayer(
                     track = currentTrack,
                     isPlaying = playerState.isPlaying,
-                    isLoading = playerState.isLoading,
-                    progress = progress,
                     isLiked = likedIds.contains(currentTrack.id),
+                    clockState = vm.clockState,
                     isOffline = offlineUi.downloadedIds.contains(currentTrack.id),
                     localCoverFile = offlineUi.coverFiles[currentTrack.id],
                     palette = palette,
                     onOpenFullPlayer = { vm.openFullPlayer() },
                     onToggleLike = { vm.repo.toggleLike(currentTrack) },
-                    onTogglePlayPause = { vm.player.togglePlayPause() }
+                    onTogglePlayPause = { vm.player.togglePlayPause() },
+                    onPrevious = { vm.player.previous() },
+                    onNext = { vm.player.next(manual = true) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -465,6 +464,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
             if (track != null) {
                 FullPlayerScreen(
                     state = playerState,
+                    clockState = vm.clockState,
                     isLiked = likedIds.contains(track.id),
                     likedIds = likedIds,
                     offlineUi = offlineUi,

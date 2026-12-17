@@ -18,6 +18,8 @@ import app.zsound.android.model.ResolvedStream
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSEditorial
 import app.zsound.android.model.formatStorageBytes
+import app.zsound.android.player.PlaybackClockState
+import app.zsound.android.player.PlayerUiState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
@@ -352,5 +354,15 @@ class CoreLogicTest {
 
         val hits = OfflineRepository.filterOfflineTracks(listOf(entry), "damso")
         assertEquals(listOf("off1"), hits.map { it.id })
+    }
+
+    @Test
+    fun playerStateAndClockDefaultsAreDecoupled() {
+        val state = PlayerUiState()
+        val clock = PlaybackClockState(currentTimeSec = 42.5, durationSec = 210.0)
+        assertEquals(1, state.trackSlideDirection)
+        assertFalse(state.isBuffering)
+        assertEquals(42.5, clock.currentTimeSec, 0.001)
+        assertEquals(210.0, clock.durationSec, 0.001)
     }
 }

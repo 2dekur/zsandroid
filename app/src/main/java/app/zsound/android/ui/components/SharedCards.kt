@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import coil.compose.AsyncImage
 import java.io.File
 import kotlin.math.roundToInt
 
+@Immutable
 data class OfflineUiSnapshot(
     val downloadedIds: Set<String> = emptySet(),
     val progressMap: Map<String, Float> = emptyMap(),
@@ -246,8 +248,8 @@ fun CollectionCard(
     val isEditorial = item.isEditorialZS
     Column(
         modifier = modifier
-            .width(152.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .width(148.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start
     ) {
@@ -255,7 +257,7 @@ fun CollectionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(if (isArtist) CircleShape else RoundedCornerShape(14.dp))
+                .clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp))
                 .background(palette.cardFillStrong)
         ) {
             AsyncImage(

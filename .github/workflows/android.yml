@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.5"
+            VER="0.0.6"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,10 +75,9 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Vrai mode hors-ligne complet : téléchargement local des titres, albums et playlists (audio + pochette + métadonnées + paroles synchronisées dans `offline_library.json`), anneau de progression et badge hors-ligne, respect du palier `ZS Quality` ou qualité dédiée
-            - Lecture hors-ligne prioritaire à zéro data, démarrage instantané et compatibilité totale avec le fondu enchaîné (crossfade)
-            - Interrupteur « Mode hors-ligne » dans Réglages avec bandeau discret, blocage des requêtes réseau de streaming, recherche locale instantanée et filtre « Téléchargements » dans Bibliothèque
-            - Gestion du stockage dans Réglages (espace utilisé en Mo / Go, suppression individuelle ou globale avec confirmation)
-            - Liquid Glass nouvelle génération inspiré de Glasmio (shader AGSL avec réfraction optique, gestion maxLuma & highlights tactiles sur Android 13+, RenderEffect sur Android 12+ et barre d'onglets flottante interactive par glissement)
+            - Finition pixel par pixel (noir pur AMOLED `#000000`, texte `#F5F5F7` / `#A1A1AA`, alignement strict grille 4/8 dp et pochettes 1:1 nettes)
+            - Contrôles du lecteur redessinés : icônes épaisses, zones tactiles >= 48 dp, rebond spring sur Play/Pause (morphing animé + anneau discret de buffering), décalage directionnel sur Suivant/Précédent et retour haptique instantané
+            - Pochette synchronisée glissable par swipe gauche/droite avec transition spring latérale sans flash noir, fermeture du lecteur par glissement vertical et défilement fluide (marquee) des titres longs
+            - Réactivité 0 ms & fluidité 60/120 Hz : horloge de lecture (`PlaybackClockState`) entièrement découplée de l'UI pour supprimer les recompositions pendant la lecture, préchargement des pochettes suivantes et modèles `@Immutable`
           files: Zsound-android.apk
           make_latest: true

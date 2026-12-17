@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.zsound.android.BuildConfig
@@ -31,6 +32,7 @@ import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
 import app.zsound.android.model.TrackArtist
 import app.zsound.android.model.ZSMix
+import app.zsound.android.player.PlaybackClockState
 import app.zsound.android.player.PlayerController
 import app.zsound.android.player.PlayerUiState
 import kotlinx.coroutines.async
@@ -83,6 +85,7 @@ enum class LibraryFilter(val label: String) {
     ARTISTS("Artistes")
 }
 
+@Immutable
 data class HomeUiState(
     val shelves: List<Shelf> = emptyList(),
     val isLoading: Boolean = false,
@@ -92,6 +95,7 @@ data class HomeUiState(
     val artistRecsTracks: List<Track> = emptyList()
 )
 
+@Immutable
 data class SearchUiState(
     val query: String = "",
     val phase: SearchPhase = SearchPhase.Idle,
@@ -104,6 +108,7 @@ data class SearchUiState(
     val focusPulse: Int = 0
 )
 
+@Immutable
 data class ArtistSheetRow(
     val artist: TrackArtist,
     val browseId: String?,
@@ -112,12 +117,14 @@ data class ArtistSheetRow(
     val subtitle: String = "Artiste"
 )
 
+@Immutable
 data class ArtistPickerState(
     val track: Track,
     val rows: List<ArtistSheetRow> = emptyList(),
     val isLoading: Boolean = false
 )
 
+@Immutable
 data class UpdateUiState(
     val isChecking: Boolean = false,
     val updateAvailable: Boolean = false,
@@ -137,6 +144,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     val libraryState: StateFlow<LibraryPayload> = repo.library
     val prefsState: StateFlow<UserPrefs> = repo.prefs
     val playerState: StateFlow<PlayerUiState> = player.state
+    val clockState: StateFlow<PlaybackClockState> = player.clock
     val offlineEntries: StateFlow<List<OfflineTrackEntry>> = offline.entries
     val offlineProgress: StateFlow<Map<String, Float>> = offline.activeProgress
     val offlineBytes: StateFlow<Long> = offline.totalBytes

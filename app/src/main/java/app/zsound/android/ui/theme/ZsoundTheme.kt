@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zsound.android.model.AppThemeMode
 
+@Immutable
 data class ZSPalette(
     val isAmoled: Boolean,
     val bg: Color,
@@ -55,9 +57,9 @@ data class ZSPalette(
                 accent = Color(0xFF2A5BF0),
                 accentLight = Color(0xFF8FB0FF),
                 violet = Color(0xFF7A5CFF),
-                textPrimary = Color(0xFFFFFFFF),
-                textSecondary = Color(0xFFE2E6F0),
-                textMuted = Color(0xFF8A909E),
+                textPrimary = Color(0xFFF5F5F7),
+                textSecondary = Color(0xFFD4D4D8),
+                textMuted = Color(0xFFA1A1AA),
                 edge = Color.White.copy(alpha = 0.11f),
                 glassBg = Color(0xFF0E1018).copy(alpha = 0.78f)
             )
@@ -70,9 +72,9 @@ data class ZSPalette(
                 accent = Color(0xFF2A5BF0),
                 accentLight = Color(0xFF8FB0FF),
                 violet = Color(0xFF7A5CFF),
-                textPrimary = Color(0xFFF4F6FB),
+                textPrimary = Color(0xFFF5F5F7),
                 textSecondary = Color(0xFFD7DEEC),
-                textMuted = Color(0xFF8089A0),
+                textMuted = Color(0xFFA1A1AA),
                 edge = Color.White.copy(alpha = 0.10f),
                 glassBg = Color(0xFF0D152C).copy(alpha = 0.76f)
             )

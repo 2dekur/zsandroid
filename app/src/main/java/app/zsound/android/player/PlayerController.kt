@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -35,6 +36,9 @@ import app.zsound.android.model.RepeatMode
 import app.zsound.android.model.ResolvedStream
 import app.zsound.android.model.StreamMeta
 import app.zsound.android.model.Track
+import app.zsound.android.model.sizedThumb
+import coil.Coil
+import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +57,13 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
+@Immutable
+data class PlaybackClockState(
+    val currentTimeSec: Double = 0.0,
+    val durationSec: Double = 0.0
+)
+
+@Immutable
 data class PlayerUiState(
     val queue: List<Track> = emptyList(),
     val index: Int = -1,
@@ -60,8 +71,8 @@ data class PlayerUiState(
     val source: PlaySource? = null,
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,
-    val currentTimeSec: Double = 0.0,
-    val durationSec: Double = 0.0,
+    val isBuffering: Boolean = false,
+    val trackSlideDirection: Int = 1,
     val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val streamMeta: StreamMeta? = null,
@@ -78,6 +89,9 @@ class PlayerController(
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _clock = MutableStateFlow(PlaybackClockState())
+    val clock: StateFlow<PlaybackClockState> = _clock.asStateFlow()
 
     private val audioAttrs = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -116,7 +130,7 @@ class PlayerController(
     private val activeListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
-                _state.update { it.copy(isLoading = false) }
+                _state.update { it.copy(isLoading = false, isBuffering = false) }
                 refreshDurationFromActive()
                 triggerProactivePreload()
             } else if (playbackState == Player.STATE_ENDED) {
@@ -125,6 +139,8 @@ class PlayerController(
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
+            val s = _state.value
+            if (!playing && s.isLoading && activePlayer.playWhenReady) return
             _state.update { it.copy(isPlaying = playing) }
         }
 
@@ -140,7 +156,7 @@ class PlayerController(
                 }
                 return
             }
-            _state.update { it.copy(isLoading = false, isPlaying = false) }
+            _state.update { it.copy(isLoading = false, isBuffering = false, isPlaying = false) }
             showToast("Lecture impossible (${error.errorCodeName})")
         }
     }
@@ -206,7 +222,10 @@ class PlayerController(
                                 listenedSeconds++
                             }
                         }
-                        _state.update { it.copy(currentTimeSec = posSec, durationSec = max(dur, it.durationSec.takeIf { d -> abs(d - dur) < 1.0 } ?: dur)) }
+                        _clock.update { prev ->
+                            val keepPrev = prev.durationSec.takeIf { d -> abs(d - dur) < 1.0 } ?: dur
+                            PlaybackClockState(currentTimeSec = posSec, durationSec = max(dur, keepPrev))
+                        }
                         checkCrossfadeWindow(posSec, dur)
                     }
                 }
@@ -220,7 +239,7 @@ class PlayerController(
         val resolved = resolveDuration(cur.seconds, activeAuthoritativeDuration, playerDur)
         if (resolved > 0) {
             activeAuthoritativeDuration = resolved
-            _state.update { it.copy(durationSec = resolved) }
+            _clock.update { it.copy(durationSec = resolved) }
         }
     }
 
@@ -310,7 +329,7 @@ class PlayerController(
         }
     }
 
-    fun playAt(i: Int, autoplay: Boolean = true, resumeMs: Long = 0L) {
+    fun playAt(i: Int, autoplay: Boolean = true, resumeMs: Long = 0L, direction: Int = 1) {
         val q = _state.value.queue
         if (i !in q.indices) return
         ensureServiceStarted()
@@ -328,14 +347,19 @@ class PlayerController(
             activePlayer.pause()
             activePlayer.clearMediaItems()
         }
+        _clock.value = PlaybackClockState(
+            currentTimeSec = resumeMs / 1000.0,
+            durationSec = track.seconds.toDouble()
+        )
+        // 0 ms optimistic visual feedback
         _state.update {
             it.copy(
                 index = i,
                 current = track,
+                isPlaying = autoplay,
                 isLoading = autoplay,
-                isPlaying = false,
-                currentTimeSec = resumeMs / 1000.0,
-                durationSec = track.seconds.toDouble(),
+                isBuffering = autoplay,
+                trackSlideDirection = direction,
                 streamMeta = null
             )
         }
@@ -360,7 +384,7 @@ class PlayerController(
                 val authDur = resolveDuration(track.seconds, null, null)
                 if (authDur > 0) {
                     activeAuthoritativeDuration = authDur
-                    _state.update { it.copy(durationSec = authDur) }
+                    _clock.update { it.copy(durationSec = authDur) }
                 }
                 activeLoudnessDb = null
                 applyVolume(null)
@@ -387,7 +411,7 @@ class PlayerController(
             }
 
             if (prefs.offlineMode) {
-                _state.update { it.copy(isLoading = false, isPlaying = false) }
+                _state.update { it.copy(isLoading = false, isBuffering = false, isPlaying = false) }
                 showToast("Mode hors-ligne actif · Titre non téléchargé")
                 return
             }
@@ -402,7 +426,7 @@ class PlayerController(
             val authDur = resolveDuration(track.seconds, fmt.durationSeconds ?: resolved.durationSeconds, null)
             if (authDur > 0) {
                 activeAuthoritativeDuration = authDur
-                _state.update { it.copy(durationSec = authDur) }
+                _clock.update { it.copy(durationSec = authDur) }
             }
             activeLoudnessDb = resolved.loudnessDb
             applyVolume(resolved.loudnessDb)
@@ -425,7 +449,7 @@ class PlayerController(
             }
         }.onFailure { err ->
             if (_state.value.current?.id == track.id) {
-                _state.update { it.copy(isLoading = false, isPlaying = false) }
+                _state.update { it.copy(isLoading = false, isBuffering = false, isPlaying = false) }
                 showToast(err.message ?: "Flux audio indisponible")
             }
         }
@@ -461,10 +485,11 @@ class PlayerController(
     fun togglePlayPause() {
         val cur = _state.value.current ?: return
         if (activePlayer.mediaItemCount == 0) {
-            playAt(_state.value.index, autoplay = true, resumeMs = (_state.value.currentTimeSec * 1000).toLong())
+            playAt(_state.value.index, autoplay = true, resumeMs = (_clock.value.currentTimeSec * 1000).toLong())
             return
         }
         val play = !_state.value.isPlaying
+        _state.update { it.copy(isPlaying = play, isBuffering = if (play) it.isBuffering else false) }
         activePlayer.playWhenReady = play
         if (!play) {
             cancelCrossfade()
@@ -479,7 +504,7 @@ class PlayerController(
         }
         val s = _state.value
         val cur = s.current
-        if (manual && cur != null && (s.isPlaying || listenedSeconds > 0) && s.currentTimeSec < 30.0) {
+        if (manual && cur != null && (s.isPlaying || listenedSeconds > 0) && _clock.value.currentTimeSec < 30.0) {
             library.recordEarlySkip(cur)
         }
         val targetIdx = when {
@@ -492,7 +517,7 @@ class PlayerController(
                 if (standbyReady && standbyIndex == targetIdx && standbyTrack?.id == s.queue[targetIdx].id) {
                     promoteStandbyInstant()
                 } else {
-                    playAt(targetIdx)
+                    playAt(targetIdx, direction = 1)
                 }
             }
             library.prefs.value.autoplay && !library.prefs.value.offlineMode && s.repeatMode == RepeatMode.OFF && cur != null -> {
@@ -504,13 +529,15 @@ class PlayerController(
                     if (fresh.isNotEmpty()) {
                         val nextIdx = _state.value.queue.size
                         _state.update { it.copy(queue = it.queue + fresh) }
-                        playAt(nextIdx)
+                        playAt(nextIdx, direction = 1)
                     } else {
+                        _state.update { it.copy(isPlaying = false, isBuffering = false) }
                         activePlayer.playWhenReady = false
                     }
                 }
             }
             else -> {
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
                 activePlayer.playWhenReady = false
                 seekTo(0.0)
             }
@@ -519,14 +546,14 @@ class PlayerController(
 
     fun previous() {
         val s = _state.value
-        if (s.currentTimeSec > 3.0 || s.index <= 0) seekTo(0.0) else playAt(s.index - 1)
+        if (_clock.value.currentTimeSec > 3.0 || s.index <= 0) seekTo(0.0) else playAt(s.index - 1, direction = -1)
     }
 
     fun seekTo(seconds: Double) {
         cancelCrossfade()
         val ms = max(0L, (seconds * 1000.0).toLong())
         activePlayer.seekTo(ms)
-        _state.update { it.copy(currentTimeSec = max(0.0, seconds)) }
+        _clock.update { it.copy(currentTimeSec = max(0.0, seconds)) }
     }
 
     fun toggleShuffle() {
@@ -698,11 +725,22 @@ class PlayerController(
             prepareStandby(nextIdx)
         }
         if (library.prefs.value.offlineMode) return
+        val imageLoader = Coil.imageLoader(context)
+        if (s.index > 0 && q.indices.contains(s.index - 1)) {
+            val prevThumb = sizedThumb(q[s.index - 1].thumbnail, 800)
+            if (prevThumb.isNotEmpty()) {
+                imageLoader.enqueue(ImageRequest.Builder(context).data(prevThumb).build())
+            }
+        }
         for (offset in 1..2) {
             val idx = s.index + offset
             if (idx !in q.indices) break
-            val id = q[idx].id
-            scope.launch { runCatching { resolveCached(id) } }
+            val t = q[idx]
+            val thumb = sizedThumb(t.thumbnail, 800)
+            if (thumb.isNotEmpty()) {
+                imageLoader.enqueue(ImageRequest.Builder(context).data(thumb).build())
+            }
+            scope.launch { runCatching { resolveCached(t.id) } }
         }
     }
 
@@ -733,6 +771,10 @@ class PlayerController(
         listenedTrack = nextTrack
         listenedSeconds = 0
         lastWholeSecond = -1
+        _clock.value = PlaybackClockState(
+            currentTimeSec = max(0.0, activePlayer.currentPosition / 1000.0),
+            durationSec = activeAuthoritativeDuration ?: nextTrack.seconds.toDouble()
+        )
         _state.update {
             it.copy(
                 index = nextIdx,
@@ -740,8 +782,8 @@ class PlayerController(
                 streamMeta = standbyStreamMeta,
                 isPlaying = true,
                 isLoading = false,
-                currentTimeSec = max(0.0, activePlayer.currentPosition / 1000.0),
-                durationSec = activeAuthoritativeDuration ?: nextTrack.seconds.toDouble()
+                isBuffering = false,
+                trackSlideDirection = 1
             )
         }
         standbyIndex = null
@@ -806,6 +848,10 @@ class PlayerController(
         listenedTrack = nextTrack
         listenedSeconds = 0
         lastWholeSecond = -1
+        _clock.value = PlaybackClockState(
+            currentTimeSec = 0.0,
+            durationSec = activeAuthoritativeDuration ?: nextTrack.seconds.toDouble()
+        )
         _state.update {
             it.copy(
                 index = nextIdx,
@@ -813,8 +859,8 @@ class PlayerController(
                 streamMeta = standbyStreamMeta,
                 isPlaying = true,
                 isLoading = false,
-                currentTimeSec = 0.0,
-                durationSec = activeAuthoritativeDuration ?: nextTrack.seconds.toDouble()
+                isBuffering = false,
+                trackSlideDirection = 1
             )
         }
         standbyIndex = null
@@ -873,21 +919,23 @@ class PlayerController(
     private fun saveSession() {
         val s = _state.value
         if (s.queue.isEmpty() || s.index !in s.queue.indices) return
-        library.saveSession(SavedSession(s.queue.take(150), s.index.coerceAtMost(149), (s.currentTimeSec * 1000).toLong(), s.source))
+        library.saveSession(SavedSession(s.queue.take(150), s.index.coerceAtMost(149), (_clock.value.currentTimeSec * 1000).toLong(), s.source))
     }
 
     private fun restoreSession() {
         val saved = library.loadSession() ?: return
         if (saved.index !in saved.queue.indices) return
         val cur = saved.queue[saved.index]
+        _clock.value = PlaybackClockState(
+            currentTimeSec = saved.timeSecondsCompat(),
+            durationSec = cur.seconds.toDouble()
+        )
         _state.update {
             it.copy(
                 queue = saved.queue,
                 index = saved.index,
                 current = cur,
-                source = saved.source,
-                currentTimeSec = saved.timeSecondsCompat(),
-                durationSec = cur.seconds.toDouble()
+                source = saved.source
             )
         }
     }

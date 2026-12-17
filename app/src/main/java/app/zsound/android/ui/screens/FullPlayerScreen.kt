@@ -1,11 +1,25 @@
 package app.zsound.android.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,31 +30,32 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,38 +67,49 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import java.util.Locale
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.RepeatMode
 import app.zsound.android.model.Track
 import app.zsound.android.model.formatTime
-import app.zsound.android.model.sizedThumb
+import app.zsound.android.player.PlaybackClockState
 import app.zsound.android.player.PlayerUiState
 import app.zsound.android.ui.components.OfflineDownloadButton
 import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.ZSPalette
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class PlayerSurfaceTab { ARTWORK, LYRICS }
 
@@ -91,6 +117,7 @@ private enum class PlayerSurfaceTab { ARTWORK, LYRICS }
 @Composable
 fun FullPlayerScreen(
     state: PlayerUiState,
+    clockState: StateFlow<PlaybackClockState>,
     isLiked: Boolean,
     likedIds: Set<String>,
     offlineUi: OfflineUiSnapshot,
@@ -116,23 +143,26 @@ fun FullPlayerScreen(
 ) {
     val track = state.current ?: return
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     var surfaceTab by remember { mutableStateOf(PlayerSurfaceTab.ARTWORK) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
 
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubValue by remember { mutableFloatStateOf(0f) }
-    val safeDuration = state.durationSec.takeIf { it.isFinite() && it > 0.0 }
-        ?: track.seconds.toDouble().takeIf { it.isFinite() && it > 0.0 }
-        ?: 1.0
-    val duration = safeDuration.coerceAtLeast(1.0)
-    val safeCurrent = state.currentTimeSec.takeIf { it.isFinite() } ?: 0.0
-    val safeScrub = scrubValue.toDouble().takeIf { it.isFinite() } ?: 0.0
-    val displayPos = (if (isScrubbing) safeScrub else safeCurrent).coerceIn(0.0, duration)
+    val dismissOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dragRadiusDp = ((dismissOffsetY.value / dismissThresholdPx) * 28f).coerceIn(0f, 32f).dp
+    val dragScale = (1f - (dismissOffsetY.value / (dismissThresholdPx * 22f))).coerceIn(0.95f, 1f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .offset { IntOffset(0, dismissOffsetY.value.roundToInt().coerceAtLeast(0)) }
+            .graphicsLayer {
+                scaleX = dragScale
+                scaleY = dragScale
+            }
+            .clip(RoundedCornerShape(topStart = dragRadiusDp, topEnd = dragRadiusDp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -142,20 +172,68 @@ fun FullPlayerScreen(
                     )
                 )
             )
+            .pointerInput(track.id) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        val next = (dismissOffsetY.value + dragAmount).coerceAtLeast(0f)
+                        if (next > 0f || dragAmount > 0f) {
+                            change.consume()
+                            scope.launch { dismissOffsetY.snapTo(next) }
+                        }
+                    },
+                    onDragEnd = {
+                        if (dismissOffsetY.value > dismissThresholdPx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch { dismissOffsetY.snapTo(0f) }
+                            onClose()
+                        } else {
+                            scope.launch {
+                                dismissOffsetY.animateTo(
+                                    0f,
+                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
+                                )
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dismissOffsetY.animateTo(
+                                0f,
+                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
+                            )
+                        }
+                    }
+                )
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onClose) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClose()
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Fermer",
@@ -168,22 +246,28 @@ fun FullPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "LECTURE EN COURS",
+                        text = "LECTURE DEPUIS",
                         color = palette.textMuted,
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp
+                        letterSpacing = 1.1.sp
                     )
                     Text(
                         text = state.source?.title ?: "Zsound",
                         color = palette.textPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { onMoreTrack(track) }) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onMoreTrack(track)
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.MoreHoriz,
                         contentDescription = "Options",
@@ -196,7 +280,10 @@ fun FullPlayerScreen(
 
             AnimatedContent(
                 targetState = surfaceTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    (fadeIn(tween(200)) + scaleIn(initialScale = 0.97f)) togetherWith
+                        (fadeOut(tween(160)) + scaleOut(targetScale = 0.97f))
+                },
                 label = "playerArtworkLyrics",
                 modifier = Modifier
                     .fillMaxWidth()
@@ -204,27 +291,21 @@ fun FullPlayerScreen(
             ) { tab ->
                 when (tab) {
                     PlayerSurfaceTab.ARTWORK -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = offlineUi.coverModel(track, 800),
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(palette.cardFillStrong)
-                            )
-                        }
+                        FullPlayerArtworkStage(
+                            track = track,
+                            isPlaying = state.isPlaying,
+                            direction = state.trackSlideDirection,
+                            offlineUi = offlineUi,
+                            palette = palette,
+                            onNext = onNext,
+                            onPrevious = onPrevious
+                        )
                     }
                     PlayerSurfaceTab.LYRICS -> {
-                        LyricsPanel(
+                        FullPlayerLyricsSection(
                             lyrics = lyrics,
                             isLoading = lyricsLoading,
-                            currentSec = state.currentTimeSec,
+                            clockState = clockState,
                             palette = palette,
                             onSeek = onSeek
                         )
@@ -232,7 +313,7 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -242,17 +323,19 @@ fun FullPlayerScreen(
                     Text(
                         text = track.title,
                         color = palette.textPrimary,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1600)
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     // Multi-artist sheet ONLY opened from this explicit tap in FullPlayerScreen
                     Text(
                         text = track.artist,
                         color = palette.accentLight,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -272,14 +355,15 @@ fun FullPlayerScreen(
                     onDownload = onDownloadTrack,
                     onCancelDownload = onCancelDownload,
                     onDeleteDownload = onDeleteDownload,
-                    buttonSize = 42.dp,
+                    buttonSize = 44.dp,
                     iconSize = 24.dp
                 )
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleLike()
-                    }
+                    },
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -290,126 +374,32 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            val maxRange = duration.toFloat().coerceAtLeast(1f)
-            Slider(
-                value = displayPos.toFloat().coerceIn(0f, maxRange),
-                onValueChange = { raw ->
-                    if (raw.isFinite()) {
-                        isScrubbing = true
-                        scrubValue = raw.coerceIn(0f, maxRange)
-                    }
-                },
-                onValueChangeFinished = {
-                    isScrubbing = false
-                    onSeek(scrubValue.toDouble().coerceIn(0.0, duration))
-                },
-                valueRange = 0f..maxRange,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+            // Isolated clock section: 250ms ticks never recompose buttons/artwork
+            FullPlayerSeekSection(
+                clockState = clockState,
+                fallbackDurationSec = track.seconds.toDouble(),
+                palette = palette,
+                onSeek = onSeek
             )
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = formatTime(displayPos),
-                    color = palette.textMuted,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "-${formatTime((duration - displayPos).coerceAtLeast(0.0))}",
-                    color = palette.textMuted,
-                    fontSize = 12.sp
-                )
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleShuffle()
-                }) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Aléatoire",
-                        tint = if (state.shuffle) palette.accentLight else palette.textMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onPrevious()
-                    },
-                    modifier = Modifier.size(54.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipPrevious,
-                        contentDescription = "Précédent",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePlayPause()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isLoading) {
-                        CircularProgressIndicator(
-                            color = Color.Black,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = "Lecture / Pause",
-                            tint = Color.Black,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNext()
-                    },
-                    modifier = Modifier.size(54.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipNext,
-                        contentDescription = "Suivant",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-                IconButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCycleRepeat()
-                }) {
-                    val icon = if (state.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat
-                    val tint = if (state.repeatMode == RepeatMode.OFF) palette.textMuted else palette.accentLight
-                    Icon(icon, contentDescription = "Répéter", tint = tint, modifier = Modifier.size(24.dp))
-                }
-            }
+            FullPlayerTransportBar(
+                isPlaying = state.isPlaying,
+                isBuffering = state.isBuffering && state.isLoading,
+                shuffle = state.shuffle,
+                repeatMode = state.repeatMode,
+                palette = palette,
+                onToggleShuffle = onToggleShuffle,
+                onPrevious = onPrevious,
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNext,
+                onCycleRepeat = onCycleRepeat
+            )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -555,6 +545,353 @@ fun FullPlayerScreen(
             }
         }
     }
+}
+
+@Composable
+private fun FullPlayerArtworkStage(
+    track: Track,
+    isPlaying: Boolean,
+    direction: Int,
+    offlineUi: OfflineUiSnapshot,
+    palette: ZSPalette,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val dragX = remember { Animatable(0f) }
+    val playScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.90f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f),
+        label = "artworkPlayScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragX.snapTo((dragX.value + dragAmount * 0.55f).coerceIn(-220f, 220f))
+                        }
+                    },
+                    onDragEnd = {
+                        val delta = dragX.value
+                        scope.launch {
+                            dragX.animateTo(0f, animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f))
+                        }
+                        if (delta < -72f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNext()
+                        } else if (delta > 72f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrevious()
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dragX.animateTo(0f, animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f))
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = track,
+            contentKey = { it.id },
+            transitionSpec = {
+                val enterSlide = slideInHorizontally(
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                ) { width -> if (direction >= 0) width else -width }
+                val exitSlide = slideOutHorizontally(
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                ) { width -> if (direction >= 0) -width else width }
+                (enterSlide + fadeIn(tween(180)) + scaleIn(initialScale = 0.93f)) togetherWith
+                    (exitSlide + fadeOut(tween(150)) + scaleOut(targetScale = 0.93f))
+            },
+            label = "artworkTrackTransition"
+        ) { target ->
+            val request = remember(target.id, offlineUi.coverFiles[target.id]) {
+                ImageRequest.Builder(context)
+                    .data(offlineUi.coverModel(target, 800))
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = target.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .graphicsLayer {
+                        translationX = dragX.value
+                        rotationZ = dragX.value * 0.015f
+                        scaleX = playScale
+                        scaleY = playScale
+                    }
+                    .shadow(elevation = 20.dp, shape = RoundedCornerShape(16.dp), clip = false)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.cardFillStrong)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerSeekSection(
+    clockState: StateFlow<PlaybackClockState>,
+    fallbackDurationSec: Double,
+    palette: ZSPalette,
+    onSeek: (Double) -> Unit
+) {
+    val clock by clockState.collectAsState()
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableFloatStateOf(0f) }
+
+    val safeDuration = clock.durationSec.takeIf { it.isFinite() && it > 0.0 }
+        ?: fallbackDurationSec.takeIf { it.isFinite() && it > 0.0 }
+        ?: 1.0
+    val duration = safeDuration.coerceAtLeast(1.0)
+    val safeCurrent = clock.currentTimeSec.takeIf { it.isFinite() } ?: 0.0
+    val safeScrub = scrubValue.toDouble().takeIf { it.isFinite() } ?: 0.0
+    val displayPos = (if (isScrubbing) safeScrub else safeCurrent).coerceIn(0.0, duration)
+    val maxRange = duration.toFloat().coerceAtLeast(1f)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            value = displayPos.toFloat().coerceIn(0f, maxRange),
+            onValueChange = { raw ->
+                if (raw.isFinite()) {
+                    isScrubbing = true
+                    scrubValue = raw.coerceIn(0f, maxRange)
+                }
+            },
+            onValueChangeFinished = {
+                isScrubbing = false
+                onSeek(scrubValue.toDouble().coerceIn(0.0, duration))
+            },
+            valueRange = 0f..maxRange,
+            colors = SliderDefaults.colors(
+                thumbColor = palette.textPrimary,
+                activeTrackColor = palette.textPrimary,
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = formatTime(displayPos),
+                color = palette.textMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = "-${formatTime((duration - displayPos).coerceAtLeast(0.0))}",
+                color = palette.textMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerTransportBar(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    shuffle: Boolean,
+    repeatMode: RepeatMode,
+    palette: ZSPalette,
+    onToggleShuffle: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onCycleRepeat: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val prevNudge = remember { Animatable(0f) }
+    val nextNudge = remember { Animatable(0f) }
+
+    val playInteraction = remember { MutableInteractionSource() }
+    val playPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = if (playPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 550f),
+        label = "playPressScale"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleShuffle()
+            },
+            modifier = Modifier.size(52.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = "Aléatoire",
+                    tint = if (shuffle) palette.accentLight else palette.textMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (shuffle) palette.accentLight else Color.Transparent)
+                )
+            }
+        }
+
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                scope.launch {
+                    prevNudge.snapTo(-18f)
+                    prevNudge.animateTo(0f, animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f))
+                }
+                onPrevious()
+            },
+            modifier = Modifier.size(56.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = "Précédent",
+                tint = palette.textPrimary,
+                modifier = Modifier
+                    .size(38.dp)
+                    .graphicsLayer { translationX = prevNudge.value }
+            )
+        }
+
+        Box(
+            modifier = Modifier.size(78.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = palette.accent,
+                    trackColor = Color.Transparent,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(78.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                    }
+                    .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(palette.textPrimary)
+                    .border(1.5.dp, palette.accentLight.copy(alpha = 0.28f), CircleShape)
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = null
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlayPause()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = isPlaying,
+                    transitionSpec = {
+                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.78f)) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(targetScale = 0.78f))
+                    },
+                    label = "fullPlayPauseMorph"
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "Pause" else "Lecture",
+                        tint = palette.bg,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+            }
+        }
+
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                scope.launch {
+                    nextNudge.snapTo(18f)
+                    nextNudge.animateTo(0f, animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f))
+                }
+                onNext()
+            },
+            modifier = Modifier.size(56.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "Suivant",
+                tint = palette.textPrimary,
+                modifier = Modifier
+                    .size(38.dp)
+                    .graphicsLayer { translationX = nextNudge.value }
+            )
+        }
+
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCycleRepeat()
+            },
+            modifier = Modifier.size(52.dp)
+        ) {
+            val icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+            val active = repeatMode != RepeatMode.OFF
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = "Répéter",
+                    tint = if (active) palette.accentLight else palette.textMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) palette.accentLight else Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerLyricsSection(
+    lyrics: LyricsResult?,
+    isLoading: Boolean,
+    clockState: StateFlow<PlaybackClockState>,
+    palette: ZSPalette,
+    onSeek: (Double) -> Unit
+) {
+    val clock by clockState.collectAsState()
+    LyricsPanel(
+        lyrics = lyrics,
+        isLoading = isLoading,
+        currentSec = clock.currentTimeSec,
+        palette = palette,
+        onSeek = onSeek
+    )
 }
 
 @Composable
