@@ -253,11 +253,7 @@ fun LibraryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = when (col.kind) {
-                                CollectionKind.ARTIST -> "Artiste"
-                                CollectionKind.ALBUM -> "Album"
-                                CollectionKind.PLAYLIST -> "Playlist"
-                            },
+                            text = col.kind.labelFR,
                             color = palette.textMuted,
                             fontSize = 12.5.sp
                         )
