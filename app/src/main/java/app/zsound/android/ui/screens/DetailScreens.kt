@@ -401,7 +401,7 @@ fun ArtistDetailScreen(
                         )
                     }
                 }
-                items(page?.shelves.orEmpty(), key = { "ashelf_${it.id}" }) { shelf ->
+                itemsIndexed(page?.shelves.orEmpty(), key = { idx, it -> "ashelf_${idx}_${it.id}" }) { _, shelf ->
                     ShelfSection(
                         shelf = shelf,
                         currentTrackId = currentTrackId,
@@ -563,7 +563,7 @@ fun MoodDetailScreen(
                 contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                items(shelves, key = { "ms_${it.id}" }) { shelf ->
+                itemsIndexed(shelves, key = { idx, it -> "ms_${idx}_${it.id}" }) { _, shelf ->
                     ShelfSection(
                         shelf = shelf,
                         currentTrackId = currentTrackId,

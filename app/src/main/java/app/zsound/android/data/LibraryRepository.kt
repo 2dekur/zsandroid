@@ -99,7 +99,7 @@ class LibraryRepository(private val context: Context) {
 
     init {
         scope.launch {
-            val map = context.dataStore.data.first()
+            val map = runCatching { context.dataStore.data.first() }.getOrNull() ?: return@launch
             _prefs.value = UserPrefs(
                 themeMode = map[Keys.THEME]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() } ?: AppThemeMode.AMOLED,
                 wifiQuality = map[Keys.WIFI_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: AudioQuality.ZS,
@@ -146,16 +146,18 @@ class LibraryRepository(private val context: Context) {
         _prefs.update { cur ->
             val next = transform(cur)
             scope.launch {
-                context.dataStore.edit { p ->
-                    p[Keys.THEME] = next.themeMode.name
-                    p[Keys.WIFI_QUALITY] = next.wifiQuality.name
-                    p[Keys.CELL_QUALITY] = next.cellularQuality.name
-                    p[Keys.NORMALIZE] = next.normalizeVolume
-                    p[Keys.AUTOPLAY] = next.autoplay
-                    p[Keys.CROSSFADE] = next.crossfadeSeconds
-                    p[Keys.SPEED] = next.playbackSpeed
-                    p[Keys.REPEAT] = next.repeatMode.name
-                    p[Keys.SHUFFLE] = next.shuffle
+                runCatching {
+                    context.dataStore.edit { p ->
+                        p[Keys.THEME] = next.themeMode.name
+                        p[Keys.WIFI_QUALITY] = next.wifiQuality.name
+                        p[Keys.CELL_QUALITY] = next.cellularQuality.name
+                        p[Keys.NORMALIZE] = next.normalizeVolume
+                        p[Keys.AUTOPLAY] = next.autoplay
+                        p[Keys.CROSSFADE] = next.crossfadeSeconds
+                        p[Keys.SPEED] = next.playbackSpeed
+                        p[Keys.REPEAT] = next.repeatMode.name
+                        p[Keys.SHUFFLE] = next.shuffle
+                    }
                 }
             }
             next

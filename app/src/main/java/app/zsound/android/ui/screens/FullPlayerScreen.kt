@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import java.util.Locale
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,8 +116,13 @@ fun FullPlayerScreen(
 
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
-    val duration = state.durationSec.coerceAtLeast(track.seconds.toDouble()).coerceAtLeast(1.0)
-    val displayPos = if (isScrubbing) scrubValue.toDouble() else state.currentTimeSec.coerceIn(0.0, duration)
+    val safeDuration = state.durationSec.takeIf { it.isFinite() && it > 0.0 }
+        ?: track.seconds.toDouble().takeIf { it.isFinite() && it > 0.0 }
+        ?: 1.0
+    val duration = safeDuration.coerceAtLeast(1.0)
+    val safeCurrent = state.currentTimeSec.takeIf { it.isFinite() } ?: 0.0
+    val safeScrub = scrubValue.toDouble().takeIf { it.isFinite() } ?: 0.0
+    val displayPos = (if (isScrubbing) safeScrub else safeCurrent).coerceIn(0.0, duration)
 
     Box(
         modifier = Modifier
@@ -270,17 +276,20 @@ fun FullPlayerScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            val maxRange = duration.toFloat().coerceAtLeast(1f)
             Slider(
-                value = displayPos.toFloat(),
-                onValueChange = {
-                    isScrubbing = true
-                    scrubValue = it
+                value = displayPos.toFloat().coerceIn(0f, maxRange),
+                onValueChange = { raw ->
+                    if (raw.isFinite()) {
+                        isScrubbing = true
+                        scrubValue = raw.coerceIn(0f, maxRange)
+                    }
                 },
                 onValueChangeFinished = {
                     isScrubbing = false
-                    onSeek(scrubValue.toDouble())
+                    onSeek(scrubValue.toDouble().coerceIn(0.0, duration))
                 },
-                valueRange = 0f..duration.toFloat(),
+                valueRange = 0f..maxRange,
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = Color.White,
@@ -418,7 +427,7 @@ fun FullPlayerScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Box {
                         val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
-                        val label = if (!isCustomSpeed) "1×" else "${String.format("%.2g", playbackSpeed)}×"
+                        val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
                         Text(
                             text = label,
                             color = if (isCustomSpeed) Color.White else palette.textSecondary,
@@ -440,7 +449,7 @@ fun FullPlayerScreen(
                                 val itemLabel = if (kotlin.math.abs(spd - 1.0f) < 0.01f) {
                                     "1× (Normal)"
                                 } else {
-                                    "${String.format("%.2g", spd)}×"
+                                    "${String.format(Locale.US, "%.2g", spd)}×"
                                 }
                                 DropdownMenuItem(
                                     text = {

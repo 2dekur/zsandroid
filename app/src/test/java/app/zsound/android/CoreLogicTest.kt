@@ -269,4 +269,44 @@ class CoreLogicTest {
         assertFalse(AppUpdater.isNewerVersion("0.0.3", "0.0.3"))
         assertFalse(AppUpdater.isNewerVersion("0.0.2", "0.0.3"))
     }
+
+    @Test
+    fun parseSearchJsonDeduplicatesTrackIds() {
+        val raw = """
+            {
+              "items": [
+                {
+                  "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": "dup123" },
+                    "flexColumns": [
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Titre A" }] } } },
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste A • 2:30" }] } } }
+                    ]
+                  }
+                },
+                {
+                  "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": "dup123" },
+                    "flexColumns": [
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Titre A (Doublon)" }] } } },
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste A • 2:30" }] } } }
+                    ]
+                  }
+                },
+                {
+                  "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": "uniq456" },
+                    "flexColumns": [
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Titre B" }] } } },
+                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste B • 3:00" }] } } }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = YouTubeClient.parseSearchJson(JSONObject(raw))
+        assertEquals(2, parsed.size)
+        assertEquals(listOf("dup123", "uniq456"), parsed.map { it.id })
+    }
 }

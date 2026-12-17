@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.3"
+            VER="0.0.4"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,6 +75,7 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
+            - Corrections complètes de stabilité et crashs : liaison Media3 asynchrone sans timeout ForegroundService, fallback qualité audio auto en cas d'erreur de flux, clés Compose uniques anti-doublons, protection RenderEffect/Slider/DataStore et vérification de permission d'installation APK
             - Interface AMOLED noir pur (`#000000`) & thème Zsound Bleu avec barre flottante et mini-lecteur translucides (`RenderEffect` Android 12+ et fallback doux)
             - Moteur audio Media3 / ExoPlayer avec lecture arrière-plan, contrôles notification / écran verrouillé, vraie durée des titres et crossfade fluide
             - Mini-lecteur ouvrant uniquement le lecteur plein écran ; sélecteur multi-artistes façon Spotify accessible dans le lecteur plein écran

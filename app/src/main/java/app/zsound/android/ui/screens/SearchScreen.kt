@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -318,7 +318,7 @@ fun SearchScreen(
                                 )
                             }
                         } else {
-                            items(recentHistory, key = { it.id }) { item ->
+                            itemsIndexed(recentHistory, key = { idx, it -> "rh_${idx}_${it.id}" }) { _, item ->
                                 RecentHistoryRow(
                                     item = item,
                                     palette = palette,
@@ -373,7 +373,7 @@ fun SearchScreen(
                                 )
                             }
                         }
-                        items(searchState.suggestions, key = { it }) { sug ->
+                        itemsIndexed(searchState.suggestions, key = { idx, it -> "sug_${idx}_${it}" }) { _, sug ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -541,7 +541,7 @@ fun SearchScreen(
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                                             )
                                         }
-                                        items(res.songs, key = { "sr_${it.id}" }) { track ->
+                                        itemsIndexed(res.songs, key = { idx, it -> "sr_${idx}_${it.id}" }) { _, track ->
                                             TrackRow(
                                                 track = track,
                                                 isActive = track.id == currentTrackId,
@@ -608,7 +608,7 @@ private fun CollectionShelf(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(itemsList, key = { "${title}_${it.id}" }) { c ->
+            itemsIndexed(itemsList, key = { idx, it -> "${title}_${idx}_${it.id}" }) { _, c ->
                 CollectionCard(item = c, palette = palette, onClick = { onOpen(c) })
             }
         }

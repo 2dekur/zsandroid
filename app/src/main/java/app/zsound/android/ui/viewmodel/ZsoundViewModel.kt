@@ -2,6 +2,10 @@ package app.zsound.android.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.zsound.android.BuildConfig
@@ -465,9 +469,9 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     fun onFullPlayerArtistsTapped(track: Track) {
         val artists = track.resolvedArtists
         if (artists.isEmpty()) return
-        if (artists.size == 1 && !artists.first().browseId.isNullOrBlank()) {
-            val a = artists.first()
-            openArtist(a.browseId!!, a.name)
+        val singleId = artists.firstOrNull()?.browseId
+        if (artists.size == 1 && !singleId.isNullOrBlank()) {
+            openArtist(singleId, artists.first().name)
             return
         }
         val initialRows = artists.map { artist ->
@@ -599,6 +603,18 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     fun downloadAndInstallUpdate(context: Context) {
         val url = _updateState.value.apkUrl ?: return
         if (_updateState.value.isDownloading) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(permIntent)
+            }
+            _updateState.update { it.copy(statusText = "Autorise l'installation d'applis inconnues puis réessaie") }
+            player.showToast("Autorise l'installation d'applis inconnues puis réessaie")
+            return
+        }
         _updateState.update { it.copy(isDownloading = true, downloadProgress = 0f, statusText = "Téléchargement de la mise à jour…") }
         viewModelScope.launch {
             val res = runCatching {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -166,7 +167,7 @@ fun LibraryScreen(
                     }
                 }
 
-                items(library.playlists, key = { "lp_${it.id}" }) { pl ->
+                itemsIndexed(library.playlists, key = { idx, it -> "lp_${idx}_${it.id}" }) { _, pl ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,7 +224,7 @@ fun LibraryScreen(
                 LibraryFilter.ALBUMS -> savedAlbums
                 LibraryFilter.ARTISTS -> savedArtists
             }
-            items(savedToShow, key = { "sv_${it.kind.name}_${it.id}" }) { col ->
+            itemsIndexed(savedToShow, key = { idx, it -> "sv_${idx}_${it.kind.name}_${it.id}" }) { _, col ->
                 val isArtist = col.kind == CollectionKind.ARTIST
                 Row(
                     modifier = Modifier

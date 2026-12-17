@@ -115,11 +115,15 @@ fun GlassSurface(
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
-                        renderEffect = RenderEffect.createBlurEffect(
-                            34f,
-                            34f,
-                            Shader.TileMode.CLAMP
-                        ).asComposeRenderEffect()
+                        if (size.width > 0f && size.height > 0f) {
+                            renderEffect = runCatching {
+                                RenderEffect.createBlurEffect(
+                                    18f,
+                                    18f,
+                                    Shader.TileMode.CLAMP
+                                ).asComposeRenderEffect()
+                            }.getOrNull()
+                        }
                     }
                     .background(
                         Brush.radialGradient(

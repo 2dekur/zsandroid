@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -172,7 +172,7 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(resumeTracks, key = { "resume_${it.id}" }) { t ->
+                            itemsIndexed(resumeTracks, key = { idx, it -> "resume_${idx}_${it.id}" }) { _, t ->
                                 TrackCard(
                                     track = t,
                                     isActive = t.id == currentTrackId,
@@ -200,7 +200,7 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(zsMixes, key = { "mix_${it.index}" }) { mix ->
+                            itemsIndexed(zsMixes, key = { idx, it -> "mix_${idx}_${it.index}" }) { _, mix ->
                                 ZSMixCard(
                                     mix = mix,
                                     palette = palette,
@@ -228,7 +228,7 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(homeState.artistRecsTracks, key = { "rec_${it.id}" }) { t ->
+                            itemsIndexed(homeState.artistRecsTracks, key = { idx, it -> "rec_${idx}_${it.id}" }) { _, t ->
                                 TrackCard(
                                     track = t,
                                     isActive = t.id == currentTrackId,
@@ -287,7 +287,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(homeState.shelves, key = { "shelf_${it.id}" }) { shelf ->
+                itemsIndexed(homeState.shelves, key = { idx, it -> "shelf_${idx}_${it.id}" }) { _, shelf ->
                     ShelfSection(
                         shelf = shelf,
                         currentTrackId = currentTrackId,

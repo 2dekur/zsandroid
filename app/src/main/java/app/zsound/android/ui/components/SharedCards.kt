@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -321,7 +321,7 @@ fun ShelfSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(shelf.tracks, key = { "tr_${it.id}" }) { track ->
+            itemsIndexed(shelf.tracks, key = { idx, it -> "tr_${idx}_${it.id}" }) { _, track ->
                 TrackCard(
                     track = track,
                     isActive = track.id == currentTrackId,
@@ -329,7 +329,7 @@ fun ShelfSection(
                     onClick = { onTrackClick(track, shelf.tracks, displayTitle) }
                 )
             }
-            items(shelf.collections, key = { "col_${it.id}" }) { col ->
+            itemsIndexed(shelf.collections, key = { idx, it -> "col_${idx}_${it.id}" }) { _, col ->
                 CollectionCard(
                     item = col,
                     palette = palette,

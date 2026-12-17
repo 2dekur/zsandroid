@@ -240,7 +240,7 @@ object YouTubeClient {
     fun parseSearchJson(node: Any?): List<Track> {
         val out = mutableListOf<Track>()
         collectSearchTracks(node, out)
-        return out
+        return out.distinctBy { it.id }
     }
 
     private fun collectSearchTracks(node: Any?, out: MutableList<Track>) {
@@ -324,7 +324,13 @@ object YouTubeClient {
                 }
             }
         }
-        return SearchResults(top, songs, artists, albums, playlists)
+        return SearchResults(
+            top = top,
+            songs = songs.distinctBy { it.id },
+            artists = artists.distinctBy { it.id },
+            albums = albums.distinctBy { it.id },
+            playlists = playlists.distinctBy { it.id }
+        )
     }
 
     suspend fun moods(): List<MoodGroup> {
@@ -700,7 +706,12 @@ object YouTubeClient {
                 }
             }
         }
-        return if (tracks.isEmpty() && cols.isEmpty()) null else Shelf(title, title, tracks, cols)
+        return if (tracks.isEmpty() && cols.isEmpty()) null else Shelf(
+            id = title,
+            title = title,
+            tracks = tracks.distinctBy { it.id },
+            collections = cols.distinctBy { it.id }
+        )
     }
 
     private fun toCollection(r: JSONObject): CollectionItem? {

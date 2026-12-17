@@ -1,16 +1,17 @@
 package app.zsound.android.player
 
+import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.Build
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -18,6 +19,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import app.zsound.android.data.LibraryRepository
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.SavedSession
@@ -101,7 +106,9 @@ class PlayerController(
     private var listenedTrack: Track? = null
     private var listenedSeconds = 0
     private var lastWholeSecond = -1
-    private var serviceStarted = false
+    private var serviceBound = false
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var retriedFallbackForTrackId: String? = null
 
     private val activeListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -116,6 +123,22 @@ class PlayerController(
 
         override fun onIsPlayingChanged(playing: Boolean) {
             _state.update { it.copy(isPlaying = playing) }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val cur = _state.value.current
+            if (cur != null && retriedFallbackForTrackId != cur.id) {
+                retriedFallbackForTrackId = cur.id
+                streamCache.remove(cur.id)
+                val resumeMs = runCatching { activePlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                loadJob?.cancel()
+                loadJob = scope.launch {
+                    loadAndPlay(cur, resumeMs, forceNormalQuality = true)
+                }
+                return
+            }
+            _state.update { it.copy(isLoading = false, isPlaying = false) }
+            showToast("Lecture impossible (${error.errorCodeName})")
         }
     }
 
@@ -144,15 +167,17 @@ class PlayerController(
     }
 
     private fun ensureServiceStarted() {
-        if (serviceStarted) return
-        serviceStarted = true
+        if (serviceBound) return
+        serviceBound = true
         runCatching {
-            val intent = Intent(context, ZsoundPlaybackService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            val token = SessionToken(context, ComponentName(context, ZsoundPlaybackService::class.java))
+            val future = MediaController.Builder(context, token).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                runCatching { future.get() }
+            }, ContextCompat.getMainExecutor(context))
+        }.onFailure {
+            serviceBound = false
         }
     }
 
@@ -160,24 +185,26 @@ class PlayerController(
         scope.launch {
             while (true) {
                 delay(250)
-                val s = _state.value
-                if (s.current != null && activePlayer.playbackState != Player.STATE_IDLE) {
-                    val posSec = max(0.0, activePlayer.currentPosition / 1000.0)
-                    val playerDurSec = activePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0) ?: 0.0
-                    val dur = resolveDuration(
-                        trackSeconds = s.current.seconds,
-                        streamDuration = activeAuthoritativeDuration,
-                        assetDuration = playerDurSec
-                    )
-                    if (s.isPlaying) {
-                        val whole = posSec.toInt()
-                        if (whole != lastWholeSecond) {
-                            lastWholeSecond = whole
-                            listenedSeconds++
+                runCatching {
+                    val s = _state.value
+                    if (s.current != null && activePlayer.playbackState != Player.STATE_IDLE) {
+                        val posSec = max(0.0, activePlayer.currentPosition / 1000.0)
+                        val playerDurSec = activePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0) ?: 0.0
+                        val dur = resolveDuration(
+                            trackSeconds = s.current.seconds,
+                            streamDuration = activeAuthoritativeDuration,
+                            assetDuration = playerDurSec
+                        )
+                        if (s.isPlaying) {
+                            val whole = posSec.toInt()
+                            if (whole != lastWholeSecond) {
+                                lastWholeSecond = whole
+                                listenedSeconds++
+                            }
                         }
+                        _state.update { it.copy(currentTimeSec = posSec, durationSec = max(dur, it.durationSec.takeIf { d -> abs(d - dur) < 1.0 } ?: dur)) }
+                        checkCrossfadeWindow(posSec, dur)
                     }
-                    _state.update { it.copy(currentTimeSec = posSec, durationSec = max(dur, it.durationSec.takeIf { d -> abs(d - dur) < 1.0 } ?: dur)) }
-                    checkCrossfadeWindow(posSec, dur)
                 }
             }
         }
@@ -277,9 +304,12 @@ class PlayerController(
         listenedSeconds = 0
         lastWholeSecond = -1
         activeLoudnessDb = null
+        retriedFallbackForTrackId = null
         activeAuthoritativeDuration = if (track.seconds > 0) track.seconds.toDouble() else null
-        activePlayer.pause()
-        activePlayer.clearMediaItems()
+        runCatching {
+            activePlayer.pause()
+            activePlayer.clearMediaItems()
+        }
         _state.update {
             it.copy(
                 index = i,
@@ -302,13 +332,13 @@ class PlayerController(
         }
     }
 
-    private suspend fun loadAndPlay(track: Track, resumeMs: Long) {
+    private suspend fun loadAndPlay(track: Track, resumeMs: Long, forceNormalQuality: Boolean = false) {
         runCatching {
             val resolved = resolveCached(track.id)
             if (_state.value.current?.id != track.id) return
             val isCell = isCellular()
             val prefs = library.prefs.value
-            val requested = if (isCell) prefs.cellularQuality else prefs.wifiQuality
+            val requested = if (forceNormalQuality) AudioQuality.NORMAL else if (isCell) prefs.cellularQuality else prefs.wifiQuality
             val (fmt, effective) = YouTubeClient.pickFormat(resolved, requested, isCell)
                 ?: throw IllegalStateException("Aucun flux audio disponible")
 
@@ -319,8 +349,7 @@ class PlayerController(
             }
             activeLoudnessDb = resolved.loudnessDb
             applyVolume(resolved.loudnessDb)
-            val mediaItem = buildMediaItem(track, fmt.url)
-            activePlayer.setMediaItem(mediaItem)
+            activePlayer.setMediaSource(buildMediaSource(track, fmt.url, fmt.userAgent))
             if (resumeMs > 1000L) activePlayer.seekTo(resumeMs)
             activePlayer.playbackParameters = PlaybackParameters(prefs.playbackSpeed.toFloat())
             activePlayer.prepare()
@@ -343,6 +372,12 @@ class PlayerController(
                 showToast(err.message ?: "Flux audio indisponible")
             }
         }
+    }
+
+    private fun buildMediaSource(track: Track, url: String, userAgent: String): MediaSource {
+        val ua = userAgent.ifBlank { YouTubeClient.PRODUCER_USER_AGENT }
+        val dsFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp).setUserAgent(ua)
+        return DefaultMediaSourceFactory(dsFactory).createMediaSource(buildMediaItem(track, url))
     }
 
     private fun buildMediaItem(track: Track, url: String): MediaItem {
@@ -559,7 +594,7 @@ class PlayerController(
                 standbyAuthoritativeDuration = resolveDuration(nextTrack.seconds, fmt.durationSeconds ?: resolved.durationSeconds, null).takeIf { it > 0 }
                 standbyStreamMeta = StreamMeta(req, eff, fmt.codec, fmt.kbps, fmt.sampleRate, if (isCell) "Cellulaire" else "Wi-Fi")
                 standbyPlayer.volume = 0f
-                standbyPlayer.setMediaItem(buildMediaItem(nextTrack, fmt.url))
+                standbyPlayer.setMediaSource(buildMediaSource(nextTrack, fmt.url, fmt.userAgent))
                 standbyPlayer.prepare()
                 standbyReady = true
             }
