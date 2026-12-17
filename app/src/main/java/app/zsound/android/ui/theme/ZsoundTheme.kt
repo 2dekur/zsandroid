@@ -1,21 +1,21 @@
 package app.zsound.android.ui.theme
 
 import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zsound.android.model.AppThemeMode
@@ -79,22 +80,93 @@ data class ZSPalette(
     }
 }
 
+private const val GLASMIO_AGSL = """
+uniform shader content;
+uniform float2 resolution;
+uniform float cornerRadius;
+uniform float4 tintColor;
+uniform float maxLuma;
+uniform float pressGlow;
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+half4 main(float2 fragCoord) {
+    float2 safeRes = max(resolution, float2(2.0));
+    float2 halfSize = safeRes * 0.5;
+    float r = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
+    float2 p = fragCoord - halfSize;
+    float d = sdRoundedBox(p, halfSize, r);
+
+    // Optical edge normal & subtle Glasmio inward refraction near the glass rim
+    float2 eps = float2(1.5, 0.0);
+    float2 grad = float2(
+        sdRoundedBox(p + eps.xy, halfSize, r) - sdRoundedBox(p - eps.xy, halfSize, r),
+        sdRoundedBox(p + eps.yx, halfSize, r) - sdRoundedBox(p - eps.yx, halfSize, r)
+    );
+    float gradLen = max(length(grad), 0.001);
+    float2 normal = grad / gradLen;
+    float rimMask = smoothstep(-20.0, 0.0, d);
+    float2 samplePos = clamp(fragCoord - normal * (rimMask * 5.5), float2(1.0), safeRes - float2(1.0));
+    half4 src = content.eval(samplePos);
+
+    // Glasmio recovered max-luma transform + chroma recovery
+    half Y = dot(src.rgb, half3(0.2126, 0.7152, 0.0722));
+    half gain = clamp(half(1.0) - Y * half(1.0 - maxLuma), half(0.0), half(1.0));
+    half3 adjusted = mix(half3(gain * Y), gain * src.rgb, half(1.0) + half(0.3) * (half(1.0) - gain));
+
+    half3 tinted = mix(adjusted, half3(tintColor.rgb), half(tintColor.a * 0.55));
+    // Upper specular glint & press boost
+    float upperLight = smoothstep(halfSize.y * 0.6, -halfSize.y, p.y);
+    tinted += half3(0.08 * upperLight + 0.06 * pressGlow);
+    tinted += half3(rimMask * 0.09);
+
+    return half4(clamp(tinted, half3(0.0), half3(1.0)), src.a);
+}
+"""
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun buildGlasmioRenderEffect(
+    width: Float,
+    height: Float,
+    cornerRadiusPx: Float,
+    tint: Color,
+    maxLuma: Float,
+    pressGlow: Float
+): RenderEffect? = runCatching {
+    val blur = RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP)
+    val shader = RuntimeShader(GLASMIO_AGSL).apply {
+        setFloatUniform("resolution", width, height)
+        setFloatUniform("cornerRadius", cornerRadiusPx)
+        setFloatUniform("tintColor", tint.red, tint.green, tint.blue, tint.alpha)
+        setFloatUniform("maxLuma", maxLuma)
+        setFloatUniform("pressGlow", pressGlow)
+    }
+    val optical = RenderEffect.createRuntimeShaderEffect(shader, "content")
+    RenderEffect.createChainEffect(optical, blur)
+}.getOrNull()
+
 @Composable
 fun GlassSurface(
     palette: ZSPalette,
     cornerRadius: Dp = 26.dp,
     accentGlow: Color = palette.accent,
+    pressGlow: Float = 0f,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val cornerRadiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
+    val isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isAndroid12Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val glassAlpha = if (isAndroid12Plus) 0.72f else 0.90f
-    val borderBrush = Brush.verticalGradient(
+    val glassAlpha = if (isAndroid12Plus) 0.70f else 0.90f
+    val borderBrush = Brush.linearGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.14f),
-            Color.White.copy(alpha = 0.05f),
-            palette.accentLight.copy(alpha = 0.12f)
+            Color.White.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.08f),
+            palette.accentLight.copy(alpha = 0.24f)
         )
     )
     Box(
@@ -104,7 +176,7 @@ fun GlassSurface(
                 Brush.verticalGradient(
                     colors = listOf(
                         palette.glassBg.copy(alpha = glassAlpha),
-                        palette.surface.copy(alpha = if (isAndroid12Plus) 0.86f else 0.95f)
+                        palette.surface.copy(alpha = if (isAndroid12Plus) 0.82f else 0.95f)
                     )
                 )
             )
@@ -115,21 +187,32 @@ fun GlassSurface(
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
-                        if (size.width > 0f && size.height > 0f) {
-                            renderEffect = runCatching {
-                                RenderEffect.createBlurEffect(
-                                    18f,
-                                    18f,
-                                    Shader.TileMode.CLAMP
-                                ).asComposeRenderEffect()
-                            }.getOrNull()
+                        if (size.width > 2f && size.height > 2f) {
+                            renderEffect = if (isAndroid13Plus) {
+                                buildGlasmioRenderEffect(
+                                    width = size.width,
+                                    height = size.height,
+                                    cornerRadiusPx = cornerRadiusPx,
+                                    tint = accentGlow,
+                                    maxLuma = if (palette.isAmoled) 0.55f else 0.68f,
+                                    pressGlow = pressGlow
+                                )?.asComposeRenderEffect()
+                            } else {
+                                runCatching {
+                                    RenderEffect.createBlurEffect(
+                                        18f,
+                                        18f,
+                                        Shader.TileMode.CLAMP
+                                    ).asComposeRenderEffect()
+                                }.getOrNull()
+                            }
                         }
                     }
                     .background(
-                        Brush.radialGradient(
+                        Brush.verticalGradient(
                             colors = listOf(
-                                accentGlow.copy(alpha = 0.14f),
-                                Color.White.copy(alpha = 0.03f),
+                                Color.White.copy(alpha = if (palette.isAmoled) 0.11f else 0.15f),
+                                accentGlow.copy(alpha = 0.10f),
                                 Color.Transparent
                             )
                         )

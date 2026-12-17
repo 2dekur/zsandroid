@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,6 +25,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import app.zsound.android.data.LibraryRepository
+import app.zsound.android.data.OfflineRepository
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.SavedSession
 import app.zsound.android.data.YouTubeClient
@@ -69,7 +71,8 @@ data class PlayerUiState(
 @OptIn(UnstableApi::class)
 class PlayerController(
     private val context: Context,
-    private val library: LibraryRepository
+    private val library: LibraryRepository,
+    private val offline: OfflineRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -153,8 +156,9 @@ class PlayerController(
     fun currentSessionPlayer(): Player = activePlayer
 
     private fun buildPlayer(): ExoPlayer {
-        val dsFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp)
+        val httpFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp)
             .setUserAgent(YouTubeClient.PRODUCER_USER_AGENT)
+        val dsFactory = DefaultDataSource.Factory(context, httpFactory)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 45_000, 600, 1_200)
             .build()
@@ -263,6 +267,20 @@ class PlayerController(
         ensureServiceStarted()
         cancelCrossfade()
         mixJob?.cancel()
+        if (library.prefs.value.offlineMode) {
+            val localPool = offline.entries.value.map { it.track }.filter { it.id != seed.id }
+            val ranked = (listOf(seed) + localPool).take(30)
+            _state.update {
+                it.copy(
+                    queue = ranked,
+                    source = PlaySource(title ?: "Hors-ligne · ${seed.title}", app.zsound.android.model.CollectionKind.DOWNLOADS, seed.id),
+                    shuffle = false
+                )
+            }
+            originalOrder = null
+            playAt(0, autoplay = true)
+            return
+        }
         _state.update {
             it.copy(
                 queue = listOf(seed),
@@ -334,10 +352,49 @@ class PlayerController(
 
     private suspend fun loadAndPlay(track: Track, resumeMs: Long, forceNormalQuality: Boolean = false) {
         runCatching {
+            val prefs = library.prefs.value
+            val localFile = offline.getLocalAudioFile(track.id)
+            if (localFile != null) {
+                val entry = offline.getEntry(track.id)
+                val q = entry?.quality ?: prefs.downloadQuality
+                val authDur = resolveDuration(track.seconds, null, null)
+                if (authDur > 0) {
+                    activeAuthoritativeDuration = authDur
+                    _state.update { it.copy(durationSec = authDur) }
+                }
+                activeLoudnessDb = null
+                applyVolume(null)
+                val localUri = Uri.fromFile(localFile).toString()
+                val coverUri = offline.getLocalCoverFile(track.id)?.let(Uri::fromFile)
+                activePlayer.setMediaSource(buildMediaSource(track, localUri, "", artworkUriOverride = coverUri))
+                if (resumeMs > 1000L) activePlayer.seekTo(resumeMs)
+                activePlayer.playbackParameters = PlaybackParameters(prefs.playbackSpeed.toFloat())
+                activePlayer.prepare()
+                activePlayer.playWhenReady = true
+                _state.update {
+                    it.copy(
+                        streamMeta = StreamMeta(
+                            requestedQuality = q,
+                            effectiveQuality = q,
+                            codec = entry?.codec ?: "AAC",
+                            kbps = entry?.kbps ?: 256,
+                            sampleRate = entry?.sampleRate ?: 44100,
+                            networkLabel = "Hors-ligne"
+                        )
+                    )
+                }
+                return
+            }
+
+            if (prefs.offlineMode) {
+                _state.update { it.copy(isLoading = false, isPlaying = false) }
+                showToast("Mode hors-ligne actif · Titre non téléchargé")
+                return
+            }
+
             val resolved = resolveCached(track.id)
             if (_state.value.current?.id != track.id) return
             val isCell = isCellular()
-            val prefs = library.prefs.value
             val requested = if (forceNormalQuality) AudioQuality.NORMAL else if (isCell) prefs.cellularQuality else prefs.wifiQuality
             val (fmt, effective) = YouTubeClient.pickFormat(resolved, requested, isCell)
                 ?: throw IllegalStateException("Aucun flux audio disponible")
@@ -374,18 +431,25 @@ class PlayerController(
         }
     }
 
-    private fun buildMediaSource(track: Track, url: String, userAgent: String): MediaSource {
-        val ua = userAgent.ifBlank { YouTubeClient.PRODUCER_USER_AGENT }
-        val dsFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp).setUserAgent(ua)
-        return DefaultMediaSourceFactory(dsFactory).createMediaSource(buildMediaItem(track, url))
+    private fun buildMediaSource(
+        track: Track,
+        url: String,
+        userAgent: String,
+        artworkUriOverride: Uri? = null
+    ): MediaSource {
+        val httpFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp)
+            .setUserAgent(userAgent.ifBlank { YouTubeClient.PRODUCER_USER_AGENT })
+        val dsFactory = DefaultDataSource.Factory(context, httpFactory)
+        return DefaultMediaSourceFactory(dsFactory).createMediaSource(buildMediaItem(track, url, artworkUriOverride))
     }
 
-    private fun buildMediaItem(track: Track, url: String): MediaItem {
+    private fun buildMediaItem(track: Track, url: String, artworkUriOverride: Uri? = null): MediaItem {
+        val artUri = artworkUriOverride ?: track.thumbnail.takeIf { it.isNotEmpty() }?.let(Uri::parse)
         val meta = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setAlbumTitle(track.album.ifEmpty { _state.value.source?.title ?: "Zsound" })
-            .setArtworkUri(track.thumbnail.takeIf { it.isNotEmpty() }?.let(Uri::parse))
+            .setArtworkUri(artUri)
             .build()
         return MediaItem.Builder()
             .setMediaId(track.id)
@@ -431,7 +495,7 @@ class PlayerController(
                     playAt(targetIdx)
                 }
             }
-            library.prefs.value.autoplay && s.repeatMode == RepeatMode.OFF && cur != null -> {
+            library.prefs.value.autoplay && !library.prefs.value.offlineMode && s.repeatMode == RepeatMode.OFF && cur != null -> {
                 scope.launch {
                     val lib = library.library.value
                     val added = YouTubeClient.buildMix(cur, lib.recommendationState, lib.likes, lib.playLog, lib.dislikedTrackIds.toSet(), 25)
@@ -584,10 +648,30 @@ class PlayerController(
         val nextTrack = q[nextIdx]
         standbyJob = scope.launch {
             runCatching {
+                val prefs = library.prefs.value
+                val localFile = offline.getLocalAudioFile(nextTrack.id)
+                if (localFile != null) {
+                    val entry = offline.getEntry(nextTrack.id)
+                    val q = entry?.quality ?: prefs.downloadQuality
+                    standbyLoudnessDb = null
+                    standbyAuthoritativeDuration = resolveDuration(nextTrack.seconds, null, null).takeIf { it > 0 }
+                    standbyStreamMeta = StreamMeta(q, q, entry?.codec ?: "AAC", entry?.kbps ?: 256, entry?.sampleRate ?: 44100, "Hors-ligne")
+                    standbyPlayer.volume = 0f
+                    val coverUri = offline.getLocalCoverFile(nextTrack.id)?.let(Uri::fromFile)
+                    standbyPlayer.setMediaSource(buildMediaSource(nextTrack, Uri.fromFile(localFile).toString(), "", artworkUriOverride = coverUri))
+                    standbyPlayer.prepare()
+                    standbyReady = true
+                    return@launch
+                }
+                if (prefs.offlineMode) {
+                    standbyIndex = null
+                    standbyTrack = null
+                    return@launch
+                }
+
                 val resolved = resolveCached(nextTrack.id)
                 if (standbyIndex != nextIdx || standbyTrack?.id != nextTrack.id) return@launch
                 val isCell = isCellular()
-                val prefs = library.prefs.value
                 val req = if (isCell) prefs.cellularQuality else prefs.wifiQuality
                 val (fmt, eff) = YouTubeClient.pickFormat(resolved, req, isCell) ?: return@launch
                 standbyLoudnessDb = resolved.loudnessDb
@@ -613,6 +697,7 @@ class PlayerController(
         if (nextIdx != null && standbyIndex != nextIdx) {
             prepareStandby(nextIdx)
         }
+        if (library.prefs.value.offlineMode) return
         for (offset in 1..2) {
             val idx = s.index + offset
             if (idx !in q.indices) break

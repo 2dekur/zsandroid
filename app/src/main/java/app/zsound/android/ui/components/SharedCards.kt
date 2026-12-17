@@ -1,6 +1,7 @@
 package app.zsound.android.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +21,25 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowCircleDown
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +52,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zsound.android.model.CollectionItem
@@ -51,6 +65,171 @@ import app.zsound.android.model.sizedThumb
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
 import coil.compose.AsyncImage
+import java.io.File
+import kotlin.math.roundToInt
+
+data class OfflineUiSnapshot(
+    val downloadedIds: Set<String> = emptySet(),
+    val progressMap: Map<String, Float> = emptyMap(),
+    val coverFiles: Map<String, File> = emptyMap()
+) {
+    fun coverModel(track: Track, px: Int): Any = coverFiles[track.id] ?: sizedThumb(track.thumbnail, px)
+}
+
+@Composable
+fun OfflineDownloadButton(
+    track: Track,
+    offlineUi: OfflineUiSnapshot,
+    palette: ZSPalette,
+    onDownload: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    buttonSize: Dp = 36.dp,
+    iconSize: Dp = 20.dp,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val isDownloaded = offlineUi.downloadedIds.contains(track.id)
+    val progress = offlineUi.progressMap[track.id]
+    var askDelete by remember { mutableStateOf(false) }
+
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            when {
+                isDownloaded -> askDelete = true
+                progress != null -> onCancelDownload(track.id)
+                else -> onDownload(track)
+            }
+        },
+        modifier = modifier.size(buttonSize)
+    ) {
+        when {
+            progress != null -> {
+                Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        progress = { progress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier.size(iconSize + 2.dp),
+                        color = palette.accentLight,
+                        trackColor = Color.White.copy(alpha = 0.16f),
+                        strokeWidth = 2.dp
+                    )
+                    Text(
+                        text = "${(progress * 100f).roundToInt()}",
+                        color = palette.accentLight,
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            isDownloaded -> {
+                Icon(
+                    imageVector = Icons.Filled.ArrowCircleDown,
+                    contentDescription = "Téléchargé hors-ligne",
+                    tint = palette.accentLight,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowCircleDown,
+                    contentDescription = "Télécharger hors-ligne",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+    }
+
+    if (askDelete) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Supprimer du mode hors-ligne ?", fontWeight = FontWeight.Bold) },
+            text = { Text("« ${track.title} » sera supprimé de cet appareil.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        askDelete = false
+                        onDeleteDownload(track.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD9383A))
+                ) {
+                    Text("Supprimer", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDelete = false }) {
+                    Text("Annuler", color = palette.textMuted)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun BatchOfflineDownloadButton(
+    tracks: List<Track>,
+    offlineUi: OfflineUiSnapshot,
+    palette: ZSPalette,
+    onDownloadBatch: (List<Track>) -> Unit,
+    onCancelDownload: (String) -> Unit
+) {
+    val total = tracks.size
+    val done = tracks.count { offlineUi.downloadedIds.contains(it.id) }
+    val active = tracks.count { offlineUi.progressMap.containsKey(it.id) }
+    val isDownloading = active > 0
+    val allDone = total > 0 && done >= total
+    val avgProgress = if (total == 0) 0f else {
+        tracks.sumOf { t ->
+            when {
+                offlineUi.downloadedIds.contains(t.id) -> 1.0
+                offlineUi.progressMap[t.id] != null -> offlineUi.progressMap[t.id]!!.toDouble().coerceIn(0.02, 0.99)
+                else -> 0.0
+            }
+        }.toFloat() / total.toFloat()
+    }
+
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(if (allDone) palette.accent.copy(alpha = 0.22f) else palette.cardFill)
+            .border(1.dp, if (allDone) palette.accentLight.copy(alpha = 0.55f) else palette.edge, CircleShape)
+            .clickable(enabled = tracks.isNotEmpty()) {
+                when {
+                    isDownloading -> tracks.forEach { onCancelDownload(it.id) }
+                    !allDone -> onDownloadBatch(tracks)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (isDownloading) {
+            CircularProgressIndicator(
+                progress = { avgProgress.coerceIn(0.05f, 1f) },
+                modifier = Modifier.size(30.dp),
+                color = palette.accentLight,
+                trackColor = Color.White.copy(alpha = 0.14f),
+                strokeWidth = 2.5.dp
+            )
+            Text(
+                text = "${(avgProgress * 100f).roundToInt()}%",
+                color = palette.accentLight,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        } else {
+            Icon(
+                imageVector = if (allDone) Icons.Filled.ArrowCircleDown else Icons.Outlined.ArrowCircleDown,
+                contentDescription = if (allDone) "Disponible hors-ligne" else "Tout télécharger hors-ligne",
+                tint = if (allDone) palette.accentLight else palette.textPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
 
 /**
  * Editorial cards keep ONLY the top-left blue Z badge (with subtle 1.07x crop zoom)
@@ -141,9 +320,11 @@ fun TrackCard(
     track: Track,
     isActive: Boolean,
     palette: ZSPalette,
+    offlineUi: OfflineUiSnapshot = OfflineUiSnapshot(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isOffline = offlineUi.downloadedIds.contains(track.id)
     Column(
         modifier = modifier
             .width(152.dp)
@@ -158,7 +339,7 @@ fun TrackCard(
                 .background(palette.cardFillStrong)
         ) {
             AsyncImage(
-                model = sizedThumb(track.thumbnail, 420),
+                model = offlineUi.coverModel(track, 420),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -178,6 +359,23 @@ fun TrackCard(
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else if (isOffline) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DownloadDone,
+                        contentDescription = "Hors-ligne",
+                        tint = palette.accentLight,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
@@ -208,11 +406,16 @@ fun TrackRow(
     isActive: Boolean,
     isLiked: Boolean,
     palette: ZSPalette,
+    offlineUi: OfflineUiSnapshot = OfflineUiSnapshot(),
+    onDownload: ((Track) -> Unit)? = null,
+    onCancelDownload: ((String) -> Unit)? = null,
+    onDeleteDownload: ((String) -> Unit)? = null,
     onPlay: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val isOffline = offlineUi.downloadedIds.contains(track.id)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -222,7 +425,7 @@ fun TrackRow(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onPlay()
             }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (indexLabel != null) {
@@ -237,7 +440,7 @@ fun TrackRow(
             Spacer(modifier = Modifier.width(6.dp))
         }
         AsyncImage(
-            model = sizedThumb(track.thumbnail, 180),
+            model = offlineUi.coverModel(track, 180),
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -257,6 +460,15 @@ fun TrackRow(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isOffline) {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowCircleDown,
+                        contentDescription = null,
+                        tint = palette.accentLight,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 if (isLiked) {
                     Icon(
                         imageVector = Icons.Filled.Favorite,
@@ -282,11 +494,24 @@ fun TrackRow(
                 )
             }
         }
+        if (onDownload != null && onCancelDownload != null && onDeleteDownload != null) {
+            OfflineDownloadButton(
+                track = track,
+                offlineUi = offlineUi,
+                palette = palette,
+                onDownload = onDownload,
+                onCancelDownload = onCancelDownload,
+                onDeleteDownload = onDeleteDownload,
+                buttonSize = 36.dp,
+                iconSize = 19.dp
+            )
+        }
         IconButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onMore()
-            }
+            },
+            modifier = Modifier.size(38.dp)
         ) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
@@ -303,6 +528,7 @@ fun ShelfSection(
     shelf: Shelf,
     currentTrackId: String?,
     palette: ZSPalette,
+    offlineUi: OfflineUiSnapshot = OfflineUiSnapshot(),
     onTrackClick: (Track, List<Track>, String) -> Unit,
     onCollectionClick: (CollectionItem) -> Unit,
     modifier: Modifier = Modifier
@@ -326,6 +552,7 @@ fun ShelfSection(
                     track = track,
                     isActive = track.id == currentTrackId,
                     palette = palette,
+                    offlineUi = offlineUi,
                     onClick = { onTrackClick(track, shelf.tracks, displayTitle) }
                 )
             }

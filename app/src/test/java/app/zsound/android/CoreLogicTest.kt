@@ -1,6 +1,7 @@
 package app.zsound.android
 
 import app.zsound.android.data.AppUpdater
+import app.zsound.android.data.OfflineRepository
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.ArtistParser
@@ -8,10 +9,17 @@ import app.zsound.android.model.AudioFormat
 import app.zsound.android.model.AudioQuality
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.LyricLine
+import app.zsound.android.model.LyricsResult
+import app.zsound.android.model.OfflineLibraryIndex
+import app.zsound.android.model.OfflineTrackEntry
 import app.zsound.android.model.RecommendationState
 import app.zsound.android.model.ResolvedStream
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSEditorial
+import app.zsound.android.model.formatStorageBytes
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -308,5 +316,41 @@ class CoreLogicTest {
         val parsed = YouTubeClient.parseSearchJson(JSONObject(raw))
         assertEquals(2, parsed.size)
         assertEquals(listOf("dup123", "uniq456"), parsed.map { it.id })
+    }
+
+    @Test
+    fun offlineModelsSerializeFormatAndFilterCorrectly() {
+        assertEquals("0 Mo", formatStorageBytes(0L))
+        assertTrue(formatStorageBytes(5_242_880L).startsWith("5"))
+        assertTrue(formatStorageBytes(1_610_612_736L).contains("Go"))
+
+        val track = Track(id = "off1", title = "Ciel Noir", artist = "Damso", seconds = 195)
+        val entry = OfflineTrackEntry(
+            track = track,
+            audioFileName = "off1.m4a",
+            coverFileName = "off1.cover.jpg",
+            lyricsFileName = "off1.lyrics.json",
+            codec = "AAC",
+            kbps = 256,
+            sampleRate = 44100,
+            quality = AudioQuality.ZS,
+            audioBytes = 3_000_000L,
+            coverBytes = 40_000L,
+            lyricsBytes = 800L
+        )
+        assertEquals(3_040_800L, entry.totalBytes)
+
+        val jsonCodec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val index = OfflineLibraryIndex(schemaVersion = 1, entries = listOf(entry))
+        val decodedIndex = jsonCodec.decodeFromString<OfflineLibraryIndex>(jsonCodec.encodeToString(index))
+        assertEquals(1, decodedIndex.entries.size)
+        assertEquals("off1", decodedIndex.entries[0].track.id)
+
+        val lyrics = LyricsResult(synced = listOf(LyricLine(0, 2.5, "Ligne")), plain = "Ligne")
+        val decodedLyrics = jsonCodec.decodeFromString<LyricsResult>(jsonCodec.encodeToString(lyrics))
+        assertEquals("Ligne", decodedLyrics.synced?.firstOrNull()?.text)
+
+        val hits = OfflineRepository.filterOfflineTracks(listOf(entry), "damso")
+        assertEquals(listOf("off1"), hits.map { it.id })
     }
 }

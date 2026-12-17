@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.4"
+            VER="0.0.8"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,11 +75,10 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Corrections complètes de stabilité et crashs : liaison Media3 asynchrone sans timeout ForegroundService, fallback qualité audio auto en cas d'erreur de flux, clés Compose uniques anti-doublons, protection RenderEffect/Slider/DataStore et vérification de permission d'installation APK
-            - Interface AMOLED noir pur (`#000000`) & thème Zsound Bleu avec barre flottante et mini-lecteur translucides (`RenderEffect` Android 12+ et fallback doux)
-            - Moteur audio Media3 / ExoPlayer avec lecture arrière-plan, contrôles notification / écran verrouillé, vraie durée des titres et crossfade fluide
-            - Mini-lecteur ouvrant uniquement le lecteur plein écran ; sélecteur multi-artistes façon Spotify accessible dans le lecteur plein écran
-            - Focus auto et ouverture clavier au re-clic sur Recherche, cartes éditoriales `Z` sans texte superposé
-            - Moteur de recommandation local persistant (like `+3`, écoute complète `+2`, skip `< 30 s` `-2`, mix 60/40 anti-répétition)
+            - Vrai mode hors-ligne complet : téléchargement local des titres, albums et playlists (audio + pochette + métadonnées + paroles synchronisées dans `offline_library.json`), anneau de progression et badge hors-ligne, respect du palier `ZS Quality` ou qualité dédiée
+            - Lecture hors-ligne prioritaire à zéro data, démarrage instantané et compatibilité totale avec le fondu enchaîné (crossfade)
+            - Interrupteur « Mode hors-ligne » dans Réglages avec bandeau discret, blocage des requêtes réseau de streaming, recherche locale instantanée et filtre « Téléchargements » dans Bibliothèque
+            - Gestion du stockage dans Réglages (espace utilisé en Mo / Go, suppression individuelle ou globale avec confirmation)
+            - Liquid Glass nouvelle génération inspiré de Glasmio (shader AGSL avec réfraction optique, gestion maxLuma & highlights tactiles sur Android 13+, RenderEffect sur Android 12+ et barre d'onglets flottante interactive par glissement)
           files: Zsound-android.apk
           make_latest: true

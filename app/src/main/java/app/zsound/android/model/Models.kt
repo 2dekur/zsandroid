@@ -16,7 +16,8 @@ enum class CollectionKind {
     MIX,
     SEARCH,
     RADIO,
-    SHELF;
+    SHELF,
+    DOWNLOADS;
 
     val labelFR: String
         get() = when (this) {
@@ -31,6 +32,7 @@ enum class CollectionKind {
             SEARCH -> "Recherche"
             RADIO -> "Radio"
             SHELF -> "Sélection"
+            DOWNLOADS -> "Téléchargements"
         }
 }
 
@@ -309,8 +311,10 @@ data class SearchResults(
     val playlists: List<CollectionItem>
 )
 
+@Serializable
 data class LyricLine(val id: Int, val timeSeconds: Double, val text: String)
 
+@Serializable
 data class LyricsResult(val synced: List<LyricLine>?, val plain: String?)
 
 @Serializable
@@ -465,6 +469,43 @@ data class ZSMix(
     val seed: Track,
     val accentHex: String
 )
+
+@Serializable
+data class OfflineTrackEntry(
+    val track: Track,
+    val audioFileName: String,
+    val coverFileName: String? = null,
+    val lyricsFileName: String? = null,
+    val codec: String = "AAC",
+    val kbps: Int = 128,
+    val sampleRate: Int = 44100,
+    val quality: AudioQuality = AudioQuality.ZS,
+    val audioBytes: Long = 0L,
+    val coverBytes: Long = 0L,
+    val lyricsBytes: Long = 0L,
+    val downloadedAtMs: Long = System.currentTimeMillis()
+) {
+    val totalBytes: Long
+        get() = audioBytes.coerceAtLeast(0L) + coverBytes.coerceAtLeast(0L) + lyricsBytes.coerceAtLeast(0L)
+}
+
+@Serializable
+data class OfflineLibraryIndex(
+    val schemaVersion: Int = 1,
+    val entries: List<OfflineTrackEntry> = emptyList()
+)
+
+fun formatStorageBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 Mo"
+    val gb = 1_073_741_824.0
+    val mb = 1_048_576.0
+    val d = bytes.toDouble()
+    return if (d >= gb) {
+        String.format(java.util.Locale.FRANCE, "%.2f Go", d / gb)
+    } else {
+        String.format(java.util.Locale.FRANCE, "%.1f Mo", kotlin.math.max(0.1, d / mb))
+    }
+}
 
 fun formatTime(seconds: Double): String {
     if (!seconds.isFinite() || seconds < 0) return "0:00"

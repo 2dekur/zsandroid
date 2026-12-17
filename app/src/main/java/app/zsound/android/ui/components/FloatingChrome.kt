@@ -6,6 +6,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -17,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -53,19 +57,25 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zsound.android.model.Track
@@ -74,6 +84,9 @@ import app.zsound.android.ui.theme.GlassSurface
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.viewmodel.RootTab
 import coil.compose.AsyncImage
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun FloatingGlassTabBar(
@@ -83,68 +96,172 @@ fun FloatingGlassTabBar(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val tabs = RootTab.entries
     val selectedIdx = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
+    var isDragging by remember { mutableStateOf(false) }
+    var dragCenterPx by remember { mutableStateOf<Float?>(null) }
+    var hoveredIdx by remember { mutableStateOf(selectedIdx) }
+
+    val barScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+        label = "tabBarScale"
+    )
+
     GlassSurface(
         palette = palette,
-        cornerRadius = 29.dp,
+        cornerRadius = 30.dp,
+        pressGlow = if (isDragging) 1f else 0f,
         modifier = modifier
             .fillMaxWidth()
             .height(62.dp)
+            .graphicsLayer {
+                scaleX = barScale
+                scaleY = barScale
+            }
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(4.dp)
         ) {
-            val pillWidth = maxWidth / tabs.size
-            val pillOffset: Dp by animateDpAsState(
-                targetValue = pillWidth * selectedIdx,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "tabPillOffset"
+            val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val slotWidthDp = maxWidth / tabs.size
+            val slotWidthPx = totalWidthPx / tabs.size
+            val activeIdx = if (isDragging) hoveredIdx else selectedIdx
+            val restingCenterPx = slotWidthPx * (activeIdx + 0.5f)
+            val minCenterPx = slotWidthPx * 0.5f
+            val maxCenterPx = totalWidthPx - slotWidthPx * 0.5f
+
+            val rawCenterPx = dragCenterPx?.let { raw ->
+                when {
+                    raw < minCenterPx -> minCenterPx - (minCenterPx - raw) * 0.22f
+                    raw > maxCenterPx -> maxCenterPx + (raw - maxCenterPx) * 0.22f
+                    else -> raw
+                }
+            } ?: restingCenterPx
+
+            val animatedLeftDp: Dp by animateDpAsState(
+                targetValue = with(density) { (rawCenterPx - slotWidthPx * 0.5f).toDp() },
+                animationSpec = if (isDragging) {
+                    spring(dampingRatio = 0.9f, stiffness = 1200f)
+                } else {
+                    spring(dampingRatio = 0.72f, stiffness = 380f)
+                },
+                label = "tabLensOffset"
             )
+
+            val lensScaleX by animateFloatAsState(
+                targetValue = if (isDragging) 1.12f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+                label = "lensScaleX"
+            )
+            val lensScaleY by animateFloatAsState(
+                targetValue = if (isDragging) 1.08f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+                label = "lensScaleY"
+            )
+
             Box(
                 modifier = Modifier
-                    .offset(x = pillOffset)
-                    .width(pillWidth)
+                    .offset(x = animatedLeftDp)
+                    .width(slotWidthDp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(24.dp))
+                    .graphicsLayer {
+                        scaleX = lensScaleX
+                        scaleY = lensScaleY
+                    }
+                    .clip(RoundedCornerShape(25.dp))
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.28f),
-                                Color.White.copy(alpha = 0.08f)
-                            )
+                            colors = if (isDragging) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.26f),
+                                    palette.accent.copy(alpha = 0.26f),
+                                    Color.White.copy(alpha = 0.08f)
+                                )
+                            } else {
+                                listOf(
+                                    palette.accent.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.09f)
+                                )
+                            }
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        color = palette.accentLight.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(24.dp)
+                        width = if (isDragging) 1.25.dp else 0.95.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isDragging) 0.72f else 0.36f),
+                                palette.accentLight.copy(alpha = if (isDragging) 0.52f else 0.24f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(25.dp)
                     )
             )
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(tabs.size, totalWidthPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                isDragging = true
+                                dragCenterPx = startOffset.x
+                                val idx = (startOffset.x / slotWidthPx).toInt().coerceIn(0, tabs.lastIndex)
+                                hoveredIdx = idx
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val nextX = (dragCenterPx ?: restingCenterPx) + dragAmount
+                                dragCenterPx = nextX
+                                val idx = (nextX / slotWidthPx).toInt().coerceIn(0, tabs.lastIndex)
+                                if (hoveredIdx != idx) {
+                                    hoveredIdx = idx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                val target = tabs[hoveredIdx.coerceIn(0, tabs.lastIndex)]
+                                isDragging = false
+                                dragCenterPx = null
+                                onSelectTab(target)
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                dragCenterPx = null
+                            }
+                        )
+                    },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEach { tab ->
-                    val isSelected = tab == selectedTab
+                tabs.forEachIndexed { idx, tab ->
+                    val slotCenter = slotWidthPx * (idx + 0.5f)
+                    val dist = abs(rawCenterPx - slotCenter)
+                    val prox = (1f - dist / slotWidthPx).coerceIn(0f, 1f)
+                    val isSelected = idx == activeIdx
+                    val iconScale = if (isDragging) 1f + 0.14f * prox else if (isSelected) 1.04f else 1f
                     val icon = when (tab) {
                         RootTab.HOME -> if (isSelected) Icons.Filled.Home else Icons.Outlined.Home
                         RootTab.SEARCH -> if (isSelected) Icons.Filled.Search else Icons.Outlined.Search
                         RootTab.LIBRARY -> if (isSelected) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
                         RootTab.SETTINGS -> if (isSelected) Icons.Filled.Settings else Icons.Outlined.Settings
                     }
-                    val tint = if (isSelected) palette.textPrimary else palette.textMuted
+                    val tint = when {
+                        isDragging && prox > 0.45f -> palette.accentLight
+                        isSelected -> palette.textPrimary
+                        else -> palette.textMuted
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(24.dp))
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -176,6 +293,64 @@ fun FloatingGlassTabBar(
     }
 }
 
+@Composable
+fun OfflineModeBanner(
+    downloadedCount: Int,
+    palette: ZSPalette,
+    onOpenDownloads: () -> Unit,
+    onDisable: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    GlassSurface(
+        palette = palette,
+        cornerRadius = 18.dp,
+        accentGlow = palette.accent,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenDownloads),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudOff,
+                    contentDescription = null,
+                    tint = palette.accentLight,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Mode hors-ligne actif · $downloadedCount titre${if (downloadedCount > 1) "s" else ""}",
+                    color = palette.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "Désactiver",
+                color = palette.accentLight,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onDisable)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
 /**
  * Mini-player bar: clicking anywhere outside the Like / Play-Pause icons opens
  * FullPlayerScreen ONLY. It never opens the multi-artist picker sheet.
@@ -187,6 +362,8 @@ fun FloatingMiniPlayer(
     isLoading: Boolean,
     progress: Float,
     isLiked: Boolean,
+    isOffline: Boolean = false,
+    localCoverFile: File? = null,
     palette: ZSPalette,
     onOpenFullPlayer: () -> Unit,
     onToggleLike: () -> Unit,
@@ -212,7 +389,7 @@ fun FloatingMiniPlayer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncImage(
-                    model = sizedThumb(track.thumbnail, 160),
+                    model = localCoverFile ?: sizedThumb(track.thumbnail, 160),
                     contentDescription = track.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -230,13 +407,24 @@ fun FloatingMiniPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = track.artist,
-                        color = palette.textMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isOffline) {
+                            Icon(
+                                imageVector = Icons.Filled.DownloadDone,
+                                contentDescription = null,
+                                tint = palette.accentLight,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = track.artist,
+                            color = palette.textMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(
                     onClick = {

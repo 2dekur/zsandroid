@@ -13,6 +13,7 @@ import app.zsound.android.ZsoundApplication
 import app.zsound.android.data.AppUpdater
 import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.LyricsClient
+import app.zsound.android.data.OfflineRepository
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.UserPrefs
 import app.zsound.android.data.YouTubeClient
@@ -24,6 +25,7 @@ import app.zsound.android.model.LocalPlaylist
 import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.MoodGroup
 import app.zsound.android.model.MoodItem
+import app.zsound.android.model.OfflineTrackEntry
 import app.zsound.android.model.SearchResults
 import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
@@ -53,6 +55,7 @@ sealed interface NavDestination {
     data class ArtistDetail(val artistId: String, val name: String) : NavDestination
     data class LocalPlaylistDetail(val playlistId: String) : NavDestination
     data object LikedTracksDetail : NavDestination
+    data object DownloadsDetail : NavDestination
     data class MoodDetail(val mood: MoodItem) : NavDestination
     data class MixDetail(val mix: ZSMix) : NavDestination
 }
@@ -74,6 +77,7 @@ enum class SearchFilter(val label: String) {
 
 enum class LibraryFilter(val label: String) {
     ALL("Tout"),
+    DOWNLOADS("Téléchargements"),
     PLAYLISTS("Playlists"),
     ALBUMS("Albums"),
     ARTISTS("Artistes")
@@ -127,11 +131,15 @@ data class UpdateUiState(
 class ZsoundViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZsoundApplication
     val repo = app.libraryRepository
+    val offline: OfflineRepository = app.offlineRepository
     val player: PlayerController = app.playerController
 
     val libraryState: StateFlow<LibraryPayload> = repo.library
     val prefsState: StateFlow<UserPrefs> = repo.prefs
     val playerState: StateFlow<PlayerUiState> = player.state
+    val offlineEntries: StateFlow<List<OfflineTrackEntry>> = offline.entries
+    val offlineProgress: StateFlow<Map<String, Float>> = offline.activeProgress
+    val offlineBytes: StateFlow<Long> = offline.totalBytes
 
     private val _selectedTab = MutableStateFlow(RootTab.HOME)
     val selectedTab: StateFlow<RootTab> = _selectedTab.asStateFlow()
@@ -256,6 +264,16 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun loadLyricsFor(track: Track) {
         lastLoadedLyricsTrackId = track.id
+        offline.getLocalLyrics(track.id)?.let { local ->
+            _lyrics.value = local
+            _lyricsLoading.value = false
+            return
+        }
+        if (repo.prefs.value.offlineMode) {
+            _lyrics.value = null
+            _lyricsLoading.value = false
+            return
+        }
         _lyricsLoading.value = true
         _lyrics.value = null
         viewModelScope.launch {
@@ -268,6 +286,10 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadHome(forceRefresh: Boolean = true) {
+        if (repo.prefs.value.offlineMode) {
+            _homeState.update { it.copy(isLoading = false, isRefreshing = false, errorMessage = null) }
+            return
+        }
         viewModelScope.launch {
             if (_homeState.value.shelves.isEmpty()) {
                 _homeState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -314,7 +336,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun loadBasedOnListens(artistKey: String) {
-        if (artistKey.isBlank()) return
+        if (artistKey.isBlank() || repo.prefs.value.offlineMode) return
         lastLoadedRecsArtistKey = artistKey
         viewModelScope.launch {
             val res = runCatching { YouTubeClient.searchAll(artistKey) }.getOrNull() ?: return@launch
@@ -348,7 +370,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun loadMoodsIfNeeded() {
-        if (_searchState.value.moodGroups.isNotEmpty()) return
+        if (_searchState.value.moodGroups.isNotEmpty() || repo.prefs.value.offlineMode) return
         val groups = runCatching { YouTubeClient.moods() }.getOrDefault(emptyList())
         _searchState.update { it.copy(moodGroups = groups) }
     }
@@ -378,6 +400,19 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
             _searchState.update { it.copy(suggestions = emptyList()) }
             return
         }
+        if (repo.prefs.value.offlineMode) {
+            val localHits = offline.searchOffline(newQuery)
+            _searchState.update {
+                it.copy(
+                    phase = SearchPhase.Results(newQuery),
+                    results = SearchResults(null, localHits, emptyList(), emptyList(), emptyList()),
+                    suggestions = emptyList(),
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }
+            return
+        }
         suggestionJob = viewModelScope.launch {
             delay(180)
             val list = runCatching { YouTubeClient.suggestions(newQuery) }.getOrDefault(emptyList())
@@ -392,6 +427,19 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         if (q.isEmpty()) return
         suggestionJob?.cancel()
         repo.addSearchQuery(q)
+        if (repo.prefs.value.offlineMode) {
+            val localHits = offline.searchOffline(q)
+            _searchState.update {
+                it.copy(
+                    query = q,
+                    phase = SearchPhase.Results(q),
+                    results = SearchResults(null, localHits, emptyList(), emptyList(), emptyList()),
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }
+            return
+        }
         _searchState.update {
             it.copy(
                 query = q,
@@ -570,6 +618,54 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         player.setPlaybackSpeed(speed.toDouble())
+    }
+
+    fun setOfflineMode(enabled: Boolean) {
+        repo.updatePrefs { it.copy(offlineMode = enabled) }
+        if (enabled) {
+            player.showToast("Mode hors-ligne activé")
+        } else {
+            player.showToast("Mode hors-ligne désactivé")
+            loadHome(forceRefresh = false)
+            viewModelScope.launch { loadMoodsIfNeeded() }
+        }
+    }
+
+    fun setDownloadQuality(quality: AudioQuality) {
+        val safe = if (quality == AudioQuality.AUTO) AudioQuality.ZS else quality
+        repo.updatePrefs { it.copy(downloadQuality = safe) }
+    }
+
+    fun downloadTrack(track: Track) {
+        offline.downloadTrack(track, repo.prefs.value.downloadQuality) { msg ->
+            player.showToast(msg)
+        }
+    }
+
+    fun cancelDownload(trackId: String) {
+        offline.cancelDownload(trackId)
+        player.showToast("Téléchargement annulé")
+    }
+
+    fun downloadBatch(tracks: List<Track>) {
+        offline.downloadBatch(tracks, repo.prefs.value.downloadQuality) { msg ->
+            player.showToast(msg)
+        }
+    }
+
+    fun deleteOfflineTrack(trackId: String) {
+        offline.deleteTrack(trackId)
+        player.showToast("Téléchargement supprimé")
+    }
+
+    fun deleteAllOffline() {
+        offline.deleteAll()
+        player.showToast("Tous les téléchargements supprimés")
+    }
+
+    fun openDownloads() {
+        _selectedTab.value = RootTab.LIBRARY
+        _tabStacks.update { it + (RootTab.LIBRARY to listOf(NavDestination.DownloadsDetail)) }
     }
 
     fun checkForUpdates() {

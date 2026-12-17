@@ -23,14 +23,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +64,8 @@ import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSMix
 import app.zsound.android.model.sizedThumb
+import app.zsound.android.ui.components.BatchOfflineDownloadButton
+import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ShelfSection
 import app.zsound.android.ui.components.ShimmerBox
 import app.zsound.android.ui.components.TrackRow
@@ -74,10 +79,15 @@ fun CollectionDetailScreen(
     isSaved: Boolean,
     likedIds: Set<String>,
     currentTrackId: String?,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
     palette: ZSPalette,
     onBack: () -> Unit,
     onToggleSave: (CollectionItem) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onDownloadBatch: (List<Track>) -> Unit,
     onPlayTracks: (List<Track>, Int, String, Boolean?) -> Unit,
     onTrackMore: (Track) -> Unit
 ) {
@@ -200,6 +210,13 @@ fun CollectionDetailScreen(
                                 tint = if (isSaved) palette.accentLight else palette.textPrimary
                             )
                         }
+                        BatchOfflineDownloadButton(
+                            tracks = tracks,
+                            offlineUi = offlineUi,
+                            palette = palette,
+                            onDownloadBatch = onDownloadBatch,
+                            onCancelDownload = onCancelDownload
+                        )
                     }
                 }
             }
@@ -239,6 +256,10 @@ fun CollectionDetailScreen(
                         isActive = track.id == currentTrackId,
                         isLiked = likedIds.contains(track.id),
                         palette = palette,
+                        offlineUi = offlineUi,
+                        onDownload = onDownloadTrack,
+                        onCancelDownload = onCancelDownload,
+                        onDeleteDownload = onDeleteDownload,
                         onPlay = { onPlayTracks(tracks, idx, displayTitle, null) },
                         onMore = { onTrackMore(track) },
                         modifier = Modifier.padding(horizontal = 4.dp)
@@ -256,10 +277,14 @@ fun ArtistDetailScreen(
     isSaved: Boolean,
     likedIds: Set<String>,
     currentTrackId: String?,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
     palette: ZSPalette,
     onBack: () -> Unit,
     onToggleSave: (CollectionItem) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
     onPlayTracks: (List<Track>, Int, String, Boolean?) -> Unit,
     onTrackMore: (Track) -> Unit,
     onOpenCollection: (CollectionItem) -> Unit
@@ -395,6 +420,10 @@ fun ArtistDetailScreen(
                             isActive = track.id == currentTrackId,
                             isLiked = likedIds.contains(track.id),
                             palette = palette,
+                            offlineUi = offlineUi,
+                            onDownload = onDownloadTrack,
+                            onCancelDownload = onCancelDownload,
+                            onDeleteDownload = onDeleteDownload,
                             onPlay = { onPlayTracks(songs, idx, artistName, null) },
                             onMore = { onTrackMore(track) },
                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -406,6 +435,7 @@ fun ArtistDetailScreen(
                         shelf = shelf,
                         currentTrackId = currentTrackId,
                         palette = palette,
+                        offlineUi = offlineUi,
                         onTrackClick = { tr, list, title ->
                             val idx = list.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
                             onPlayTracks(list.ifEmpty { listOf(tr) }, idx, title, null)
@@ -425,14 +455,39 @@ fun LocalTracksDetailScreen(
     tracks: List<Track>,
     likedIds: Set<String>,
     currentTrackId: String?,
+    offlineUi: OfflineUiSnapshot,
+    isDownloadsScreen: Boolean = false,
     bottomPadding: Dp,
     palette: ZSPalette,
     onBack: () -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onDownloadBatch: (List<Track>) -> Unit,
+    onDeleteAllDownloads: (() -> Unit)? = null,
     onPlayTracks: (List<Track>, Int, String, Boolean?) -> Unit,
     onTrackMore: (Track) -> Unit
 ) {
+    var askClearAll by remember { mutableStateOf(false) }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TopBackBar(title = title, palette = palette, onBack = onBack)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                TopBackBar(title = title, palette = palette, onBack = onBack)
+            }
+            if (isDownloadsScreen && tracks.isNotEmpty() && onDeleteAllDownloads != null) {
+                IconButton(onClick = { askClearAll = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteSweep,
+                        contentDescription = "Tout supprimer",
+                        tint = Color(0xFFFF6B6B)
+                    )
+                }
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
@@ -447,7 +502,10 @@ fun LocalTracksDetailScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(subtitle, color = palette.textMuted, fontSize = 13.5.sp)
                     Spacer(modifier = Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Button(
                             onClick = { if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, title, false) },
                             enabled = tracks.isNotEmpty(),
@@ -467,22 +525,74 @@ fun LocalTracksDetailScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Aléatoire", color = palette.textPrimary)
                         }
+                        if (!isDownloadsScreen && tracks.isNotEmpty()) {
+                            BatchOfflineDownloadButton(
+                                tracks = tracks,
+                                offlineUi = offlineUi,
+                                palette = palette,
+                                onDownloadBatch = onDownloadBatch,
+                                onCancelDownload = onCancelDownload
+                            )
+                        }
                     }
                 }
             }
-            itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
-                TrackRow(
-                    track = track,
-                    indexLabel = "${idx + 1}",
-                    isActive = track.id == currentTrackId,
-                    isLiked = likedIds.contains(track.id),
-                    palette = palette,
-                    onPlay = { onPlayTracks(tracks, idx, title, null) },
-                    onMore = { onTrackMore(track) },
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+            if (isDownloadsScreen && tracks.isEmpty()) {
+                item(key = "dl_empty") {
+                    Text(
+                        text = "Télécharge tes titres, albums ou playlists avec la flèche ↓ pour les écouter sans connexion.",
+                        color = palette.textMuted,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp)
+                    )
+                }
+            } else {
+                itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                    TrackRow(
+                        track = track,
+                        indexLabel = "${idx + 1}",
+                        isActive = track.id == currentTrackId,
+                        isLiked = likedIds.contains(track.id),
+                        palette = palette,
+                        offlineUi = offlineUi,
+                        onDownload = onDownloadTrack,
+                        onCancelDownload = onCancelDownload,
+                        onDeleteDownload = onDeleteDownload,
+                        onPlay = { onPlayTracks(tracks, idx, title, null) },
+                        onMore = { onTrackMore(track) },
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
         }
+    }
+
+    if (askClearAll && onDeleteAllDownloads != null) {
+        AlertDialog(
+            onDismissRequest = { askClearAll = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Tout supprimer ?", fontWeight = FontWeight.Bold) },
+            text = { Text("${tracks.size} titre${if (tracks.size > 1) "s" else ""} hors-ligne seront supprimés de cet appareil.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        askClearAll = false
+                        onDeleteAllDownloads()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD9383A))
+                ) {
+                    Text("Tout supprimer", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askClearAll = false }) {
+                    Text("Annuler", color = palette.textMuted)
+                }
+            }
+        )
     }
 }
 
@@ -492,9 +602,14 @@ fun MixDetailScreen(
     library: LibraryPayload,
     likedIds: Set<String>,
     currentTrackId: String?,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
     palette: ZSPalette,
     onBack: () -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onDownloadBatch: (List<Track>) -> Unit,
     onPlayTracks: (List<Track>, Int, String, Boolean?) -> Unit,
     onTrackMore: (Track) -> Unit
 ) {
@@ -522,9 +637,14 @@ fun MixDetailScreen(
         tracks = tracks,
         likedIds = likedIds,
         currentTrackId = currentTrackId,
+        offlineUi = offlineUi,
         bottomPadding = bottomPadding,
         palette = palette,
         onBack = onBack,
+        onDownloadTrack = onDownloadTrack,
+        onCancelDownload = onCancelDownload,
+        onDeleteDownload = onDeleteDownload,
+        onDownloadBatch = onDownloadBatch,
         onPlayTracks = onPlayTracks,
         onTrackMore = onTrackMore
     )
@@ -534,6 +654,7 @@ fun MixDetailScreen(
 fun MoodDetailScreen(
     mood: MoodItem,
     currentTrackId: String?,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
     palette: ZSPalette,
     onBack: () -> Unit,
@@ -568,6 +689,7 @@ fun MoodDetailScreen(
                         shelf = shelf,
                         currentTrackId = currentTrackId,
                         palette = palette,
+                        offlineUi = offlineUi,
                         onTrackClick = onPlayTrack,
                         onCollectionClick = onOpenCollection
                     )

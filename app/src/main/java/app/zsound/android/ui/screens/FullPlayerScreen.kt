@@ -79,6 +79,8 @@ import app.zsound.android.model.Track
 import app.zsound.android.model.formatTime
 import app.zsound.android.model.sizedThumb
 import app.zsound.android.player.PlayerUiState
+import app.zsound.android.ui.components.OfflineDownloadButton
+import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.ZSPalette
 import coil.compose.AsyncImage
@@ -91,6 +93,7 @@ fun FullPlayerScreen(
     state: PlayerUiState,
     isLiked: Boolean,
     likedIds: Set<String>,
+    offlineUi: OfflineUiSnapshot,
     lyrics: LyricsResult?,
     lyricsLoading: Boolean,
     playbackSpeed: Float,
@@ -98,6 +101,9 @@ fun FullPlayerScreen(
     onClose: () -> Unit,
     onArtistsClick: (Track) -> Unit,
     onToggleLike: () -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -203,7 +209,7 @@ fun FullPlayerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
-                                model = sizedThumb(track.thumbnail, 800),
+                                model = offlineUi.coverModel(track, 800),
                                 contentDescription = track.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -259,6 +265,16 @@ fun FullPlayerScreen(
                             .padding(vertical = 2.dp)
                     )
                 }
+                OfflineDownloadButton(
+                    track = track,
+                    offlineUi = offlineUi,
+                    palette = palette,
+                    onDownload = onDownloadTrack,
+                    onCancelDownload = onCancelDownload,
+                    onDeleteDownload = onDeleteDownload,
+                    buttonSize = 42.dp,
+                    iconSize = 24.dp
+                )
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -416,9 +432,12 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val qualityLabel = state.streamMeta?.let { meta ->
+                        if (meta.networkLabel == "Hors-ligne") "Hors-ligne · ${meta.summaryLine}" else meta.summaryLine
+                    } ?: "Haute qualité"
                     Text(
-                        text = state.streamMeta?.summaryLine ?: "Haute qualité",
-                        color = palette.textMuted,
+                        text = qualityLabel,
+                        color = if (state.streamMeta?.networkLabel == "Hors-ligne") palette.accentLight else palette.textMuted,
                         fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -521,6 +540,10 @@ fun FullPlayerScreen(
                             isActive = idx == state.index,
                             isLiked = likedIds.contains(qTrack.id),
                             palette = palette,
+                            offlineUi = offlineUi,
+                            onDownload = onDownloadTrack,
+                            onCancelDownload = onCancelDownload,
+                            onDeleteDownload = onDeleteDownload,
                             onPlay = {
                                 onSelectQueueIndex(idx)
                                 showQueueSheet = false

@@ -2,6 +2,7 @@ package app.zsound.android
 
 import android.app.Application
 import app.zsound.android.data.LibraryRepository
+import app.zsound.android.data.OfflineRepository
 import app.zsound.android.player.PlayerController
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -11,13 +12,16 @@ import coil.memory.MemoryCache
 class ZsoundApplication : Application(), ImageLoaderFactory {
     lateinit var libraryRepository: LibraryRepository
         private set
+    lateinit var offlineRepository: OfflineRepository
+        private set
     lateinit var playerController: PlayerController
         private set
 
     override fun onCreate() {
         super.onCreate()
         libraryRepository = LibraryRepository(this)
-        playerController = PlayerController(this, libraryRepository)
+        offlineRepository = OfflineRepository(this)
+        playerController = PlayerController(this, libraryRepository, offlineRepository)
     }
 
     override fun newImageLoader(): ImageLoader {

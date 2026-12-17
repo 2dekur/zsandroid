@@ -19,7 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.ArrowCircleDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Person
@@ -240,9 +242,14 @@ fun ArtistPickerBottomSheet(
 fun TrackActionsBottomSheet(
     track: Track,
     isLiked: Boolean,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
     playlists: List<LocalPlaylist>,
     palette: ZSPalette,
     onToggleLike: () -> Unit,
+    onDownload: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onDeleteDownload: () -> Unit = {},
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onStartMix: () -> Unit,
@@ -309,6 +316,35 @@ fun TrackActionsBottomSheet(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onToggleLike()
                     onDismiss()
+                }
+                when {
+                    isDownloaded -> ActionSheetItem(
+                        icon = Icons.Filled.DeleteOutline,
+                        label = "Supprimer le téléchargement hors-ligne",
+                        tint = Color(0xFFFF6B6B),
+                        palette = palette
+                    ) {
+                        onDeleteDownload()
+                        onDismiss()
+                    }
+                    isDownloading -> ActionSheetItem(
+                        icon = Icons.Filled.ArrowCircleDown,
+                        label = "Annuler le téléchargement",
+                        tint = palette.accentLight,
+                        palette = palette
+                    ) {
+                        onCancelDownload()
+                        onDismiss()
+                    }
+                    else -> ActionSheetItem(
+                        icon = Icons.Filled.ArrowCircleDown,
+                        label = "Télécharger hors-ligne",
+                        tint = palette.accentLight,
+                        palette = palette
+                    ) {
+                        onDownload()
+                        onDismiss()
+                    }
                 }
                 ActionSheetItem(
                     icon = Icons.Filled.PlaylistPlay,

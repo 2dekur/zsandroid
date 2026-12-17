@@ -69,6 +69,7 @@ import app.zsound.android.model.RecentSearchItem
 import app.zsound.android.model.Track
 import app.zsound.android.model.sizedThumb
 import app.zsound.android.ui.components.CollectionCard
+import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ShimmerBox
 import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.GlassSurface
@@ -85,6 +86,8 @@ fun SearchScreen(
     recentHistory: List<app.zsound.android.model.RecentSearchItem>,
     likedIds: Set<String>,
     currentTrackId: String?,
+    offlineMode: Boolean,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
     palette: ZSPalette,
     onQueryChange: (String) -> Unit,
@@ -94,6 +97,9 @@ fun SearchScreen(
     onFilterChange: (SearchFilter) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
     onPlayTrack: (Track, List<Track>, String, Boolean) -> Unit,
     onTrackMore: (Track) -> Unit,
     onOpenCollection: (CollectionItem, Boolean) -> Unit,
@@ -236,7 +242,22 @@ fun SearchScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        if (searchState.moodGroups.isEmpty()) {
+                        if (offlineMode) {
+                            item {
+                                Text(
+                                    text = "Recherche hors-ligne",
+                                    color = palette.accentLight,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Tape le nom d'un morceau ou d'un artiste téléchargé.",
+                                    color = palette.textMuted,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        } else if (searchState.moodGroups.isEmpty()) {
                             item {
                                 Text(
                                     text = "Parcourir par ambiance",
@@ -548,6 +569,10 @@ fun SearchScreen(
                                                 isActive = track.id == currentTrackId,
                                                 isLiked = likedIds.contains(track.id),
                                                 palette = palette,
+                                                offlineUi = offlineUi,
+                                                onDownload = onDownloadTrack,
+                                                onCancelDownload = onCancelDownload,
+                                                onDeleteDownload = onDeleteDownload,
                                                 onPlay = {
                                                     onPlayTrack(track, res.songs, "Recherche « ${phase.query} »", true)
                                                 },

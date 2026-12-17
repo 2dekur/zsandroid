@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,12 +29,18 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +55,7 @@ import app.zsound.android.BuildConfig
 import app.zsound.android.data.UserPrefs
 import app.zsound.android.model.AppThemeMode
 import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.formatStorageBytes
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
 import app.zsound.android.ui.viewmodel.UpdateUiState
@@ -57,11 +66,17 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     prefs: UserPrefs,
     updateState: UpdateUiState,
+    offlineCount: Int,
+    offlineBytes: Long,
     bottomPadding: Dp,
     palette: ZSPalette,
     onThemeChange: (AppThemeMode) -> Unit,
     onWifiQualityChange: (AudioQuality) -> Unit,
     onCellularQualityChange: (AudioQuality) -> Unit,
+    onDownloadQualityChange: (AudioQuality) -> Unit,
+    onOfflineModeChange: (Boolean) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onDeleteAllOffline: () -> Unit,
     onNormalizeChange: (Boolean) -> Unit,
     onAutoplayChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
@@ -69,6 +84,7 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit
 ) {
+    var askClearAllOffline by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding),
@@ -220,6 +236,84 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "offline_storage_section") {
+            SettingsCard(title = "STOCKAGE / HORS-LIGNE", palette = palette) {
+                ToggleRow(
+                    title = "Mode hors-ligne",
+                    subtitle = "Bloque le streaming réseau et n'affiche que les titres téléchargés",
+                    checked = prefs.offlineMode,
+                    palette = palette,
+                    onCheckedChange = onOfflineModeChange
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 8.dp))
+                Text(
+                    text = "Qualité des téléchargements",
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                val dlChoices = listOf(AudioQuality.LOW, AudioQuality.NORMAL, AudioQuality.ZS)
+                dlChoices.forEachIndexed { idx, q ->
+                    QualityRow(
+                        quality = q,
+                        active = prefs.downloadQuality == q,
+                        palette = palette,
+                        onClick = { onDownloadQualityChange(q) }
+                    )
+                    if (idx < dlChoices.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenDownloads)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Espace hors-ligne utilisé",
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${formatStorageBytes(offlineBytes)} · $offlineCount titre${if (offlineCount > 1) "s" else ""}",
+                            color = palette.accentLight,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text("Gérer", color = palette.accentLight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                if (offlineCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { askClearAllOffline = true },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            tint = Color(0xFFFF6B6B),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Supprimer tous les téléchargements",
+                            color = Color(0xFFFF6B6B),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "updates_section") {
             SettingsCard(title = "MISES À JOUR (SANS PC)", palette = palette) {
                 Row(
@@ -306,6 +400,33 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (askClearAllOffline) {
+        AlertDialog(
+            onDismissRequest = { askClearAllOffline = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Tout supprimer ?", fontWeight = FontWeight.Bold) },
+            text = { Text("$offlineCount titre${if (offlineCount > 1) "s" else ""} hors-ligne (${formatStorageBytes(offlineBytes)}) seront supprimés de cet appareil.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        askClearAllOffline = false
+                        onDeleteAllOffline()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD9383A))
+                ) {
+                    Text("Tout supprimer", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askClearAllOffline = false }) {
+                    Text("Annuler", color = palette.textMuted)
+                }
+            }
+        )
     }
 }
 

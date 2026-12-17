@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowCircleDown
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,7 +46,11 @@ import app.zsound.android.data.LibraryPayload
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.LocalPlaylist
+import app.zsound.android.model.Track
+import app.zsound.android.model.formatStorageBytes
 import app.zsound.android.model.sizedThumb
+import app.zsound.android.ui.components.OfflineUiSnapshot
+import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.viewmodel.LibraryFilter
 import coil.compose.AsyncImage
@@ -54,10 +59,21 @@ import coil.compose.AsyncImage
 fun LibraryScreen(
     library: LibraryPayload,
     filter: LibraryFilter,
+    offlineTracks: List<Track>,
+    offlineBytes: Long,
+    offlineUi: OfflineUiSnapshot,
+    likedIds: Set<String>,
+    currentTrackId: String?,
     bottomPadding: Dp,
     palette: ZSPalette,
     onFilterChange: (LibraryFilter) -> Unit,
     onCreatePlaylist: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPlayOfflineTrack: (Track, Int) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onTrackMore: (Track) -> Unit,
     onOpenLiked: () -> Unit,
     onOpenPlaylist: (LocalPlaylist) -> Unit,
     onOpenCollection: (CollectionItem) -> Unit
@@ -121,11 +137,80 @@ fun LibraryScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp).let {
-                PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding)
-            },
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (filter == LibraryFilter.ALL || filter == LibraryFilter.DOWNLOADS) {
+                item(key = "downloads_row") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.cardFill)
+                            .clickable(onClick = onOpenDownloads)
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(palette.accent, Color(0xFF0E2F7A))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.ArrowCircleDown, null, tint = Color.White, modifier = Modifier.size(25.dp))
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Téléchargements",
+                                color = palette.textPrimary,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${offlineTracks.size} titre${if (offlineTracks.size > 1) "s" else ""} · ${formatStorageBytes(offlineBytes)}",
+                                color = palette.accentLight,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filter == LibraryFilter.DOWNLOADS) {
+                if (offlineTracks.isEmpty()) {
+                    item(key = "dl_empty_lib") {
+                        Text(
+                            text = "Télécharge des titres, albums ou playlists avec ↓ pour les retrouver ici sans connexion.",
+                            color = palette.textMuted,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.padding(vertical = 20.dp, horizontal = 8.dp)
+                        )
+                    }
+                } else {
+                    itemsIndexed(offlineTracks, key = { idx, t -> "dl_${idx}_${t.id}" }) { idx, track ->
+                        TrackRow(
+                            track = track,
+                            indexLabel = "${idx + 1}",
+                            isActive = track.id == currentTrackId,
+                            isLiked = likedIds.contains(track.id),
+                            palette = palette,
+                            offlineUi = offlineUi,
+                            onDownload = onDownloadTrack,
+                            onCancelDownload = onCancelDownload,
+                            onDeleteDownload = onDeleteDownload,
+                            onPlay = { onPlayOfflineTrack(track, idx) },
+                            onMore = { onTrackMore(track) }
+                        )
+                    }
+                }
+            }
+
             if (filter == LibraryFilter.ALL || filter == LibraryFilter.PLAYLISTS) {
                 item(key = "liked_tracks") {
                     Row(
@@ -220,6 +305,7 @@ fun LibraryScreen(
 
             val savedToShow = when (filter) {
                 LibraryFilter.ALL -> library.saved
+                LibraryFilter.DOWNLOADS -> emptyList()
                 LibraryFilter.PLAYLISTS -> savedPlaylists
                 LibraryFilter.ALBUMS -> savedAlbums
                 LibraryFilter.ARTISTS -> savedArtists

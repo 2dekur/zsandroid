@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -41,10 +42,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.PlaySource
+import app.zsound.android.model.formatStorageBytes
 import app.zsound.android.ui.components.ArtistPickerBottomSheet
 import app.zsound.android.ui.components.CreatePlaylistDialog
 import app.zsound.android.ui.components.FloatingGlassTabBar
 import app.zsound.android.ui.components.FloatingMiniPlayer
+import app.zsound.android.ui.components.OfflineModeBanner
+import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ToastBanner
 import app.zsound.android.ui.components.TrackActionsBottomSheet
 import app.zsound.android.ui.screens.ArtistDetailScreen
@@ -104,6 +108,9 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
     val searchState by vm.searchState.collectAsState()
     val libraryFilter by vm.libraryFilter.collectAsState()
     val updateState by vm.updateState.collectAsState()
+    val offlineEntries by vm.offlineEntries.collectAsState()
+    val offlineProgress by vm.offlineProgress.collectAsState()
+    val offlineBytes by vm.offlineBytes.collectAsState()
     val context = LocalContext.current
     val artistPicker by vm.artistPicker.collectAsState()
     val trackActionTarget by vm.trackActionTarget.collectAsState()
@@ -113,6 +120,21 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
 
     val palette = ZSPalette.forMode(prefs.themeMode)
     val likedIds = library.likes.mapTo(HashSet()) { it.id }
+    val offlineTracks = remember(offlineEntries) { offlineEntries.map { it.track } }
+    val offlineUi = remember(offlineEntries, offlineProgress) {
+        val covers = buildMap {
+            offlineEntries.forEach { entry ->
+                vm.offline.getLocalCoverFile(entry.track.id)?.let { file ->
+                    put(entry.track.id, file)
+                }
+            }
+        }
+        OfflineUiSnapshot(
+            downloadedIds = offlineEntries.mapTo(HashSet()) { it.track.id },
+            progressMap = offlineProgress,
+            coverFiles = covers
+        )
+    }
     val currentDest = tabStacks[selectedTab].orEmpty().lastOrNull()
 
     BackHandler(enabled = fullPlayerOpen || currentDest != null) {
@@ -137,11 +159,20 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                 }
             )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
+            if (prefs.offlineMode) {
+                OfflineModeBanner(
+                    downloadedCount = offlineEntries.size,
+                    palette = palette,
+                    onOpenDownloads = { vm.openDownloads() },
+                    onDisable = { vm.setOfflineMode(false) }
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
             if (currentDest != null) {
                 when (currentDest) {
                     is NavDestination.CollectionDetail -> CollectionDetailScreen(
@@ -149,10 +180,15 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         isSaved = vm.repo.isSaved(currentDest.item.id),
                         likedIds = likedIds,
                         currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
                         onToggleSave = { vm.repo.toggleSave(it) },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                        onDownloadBatch = { vm.downloadBatch(it) },
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.PLAYLIST, currentDest.item.id), shuf)
                         },
@@ -164,10 +200,14 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         isSaved = vm.repo.isSaved(currentDest.artistId),
                         likedIds = likedIds,
                         currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
                         onToggleSave = { vm.repo.toggleSave(it) },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.ARTIST, currentDest.artistId), shuf)
                         },
@@ -180,11 +220,37 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         tracks = library.likes,
                         likedIds = likedIds,
                         currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                        onDownloadBatch = { vm.downloadBatch(it) },
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.LIKED), shuf)
+                        },
+                        onTrackMore = { vm.openTrackActions(it) }
+                    )
+                    NavDestination.DownloadsDetail -> LocalTracksDetailScreen(
+                        title = "Téléchargements",
+                        subtitle = "${offlineTracks.size} titre${if (offlineTracks.size > 1) "s" else ""} · ${formatStorageBytes(offlineBytes)}",
+                        tracks = offlineTracks,
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
+                        isDownloadsScreen = true,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                        onDownloadBatch = { vm.downloadBatch(it) },
+                        onDeleteAllDownloads = { vm.deleteAllOffline() },
+                        onPlayTracks = { list, idx, src, shuf ->
+                            vm.player.playList(list, idx, PlaySource(src, CollectionKind.DOWNLOADS, "downloads"), shuf)
                         },
                         onTrackMore = { vm.openTrackActions(it) }
                     )
@@ -196,9 +262,14 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                             tracks = pl?.tracks.orEmpty(),
                             likedIds = likedIds,
                             currentTrackId = playerState.current?.id,
+                            offlineUi = offlineUi,
                             bottomPadding = bottomClearance,
                             palette = palette,
                             onBack = { vm.popDestination() },
+                            onDownloadTrack = { vm.downloadTrack(it) },
+                            onCancelDownload = { vm.cancelDownload(it) },
+                            onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                            onDownloadBatch = { vm.downloadBatch(it) },
                             onPlayTracks = { list, idx, src, shuf ->
                                 vm.player.playList(list, idx, PlaySource(src, CollectionKind.LOCAL, currentDest.playlistId), shuf)
                             },
@@ -210,9 +281,14 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         library = library,
                         likedIds = likedIds,
                         currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                        onDownloadBatch = { vm.downloadBatch(it) },
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.MIX, currentDest.mix.id), shuf)
                         },
@@ -221,6 +297,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     is NavDestination.MoodDetail -> MoodDetailScreen(
                         mood = currentDest.mood,
                         currentTrackId = playerState.current?.id,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
@@ -238,9 +315,14 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         library = library,
                         zsMixes = vm.repo.zsMixes(),
                         currentTrackId = playerState.current?.id,
+                        offlineMode = prefs.offlineMode,
+                        offlineTracks = offlineTracks,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onRefresh = { vm.loadHome(forceRefresh = true) },
+                        onDisableOffline = { vm.setOfflineMode(false) },
+                        onOpenDownloads = { vm.openDownloads() },
                         onPlayTrack = { track, list, src ->
                             val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                             vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.SHELF))
@@ -254,6 +336,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         recentHistory = library.recentSearchItems,
                         likedIds = likedIds,
                         currentTrackId = playerState.current?.id,
+                        offlineMode = prefs.offlineMode,
+                        offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onQueryChange = { vm.updateSearchQuery(it) },
@@ -263,6 +347,9 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onFilterChange = { vm.setSearchFilter(it) },
                         onRemoveRecent = { vm.repo.removeRecentSearchItem(it) },
                         onClearRecent = { vm.repo.clearSearches() },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
                         onPlayTrack = { track, list, src, record ->
                             if (record) vm.repo.recordSearchTrack(track)
                             val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -275,10 +362,23 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     RootTab.LIBRARY -> LibraryScreen(
                         library = library,
                         filter = libraryFilter,
+                        offlineTracks = offlineTracks,
+                        offlineBytes = offlineBytes,
+                        offlineUi = offlineUi,
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onFilterChange = { vm.setLibraryFilter(it) },
                         onCreatePlaylist = { vm.openPlaylistCreator(null) },
+                        onOpenDownloads = { vm.pushDestination(NavDestination.DownloadsDetail) },
+                        onPlayOfflineTrack = { _, idx ->
+                            vm.player.playList(offlineTracks, idx, PlaySource("Téléchargements", CollectionKind.DOWNLOADS, "downloads"))
+                        },
+                        onDownloadTrack = { vm.downloadTrack(it) },
+                        onCancelDownload = { vm.cancelDownload(it) },
+                        onDeleteDownload = { vm.deleteOfflineTrack(it) },
+                        onTrackMore = { vm.openTrackActions(it) },
                         onOpenLiked = { vm.pushDestination(NavDestination.LikedTracksDetail) },
                         onOpenPlaylist = { vm.pushDestination(NavDestination.LocalPlaylistDetail(it.id)) },
                         onOpenCollection = { vm.openCollection(it) }
@@ -286,11 +386,17 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     RootTab.SETTINGS -> SettingsScreen(
                         prefs = prefs,
                         updateState = updateState,
+                        offlineCount = offlineEntries.size,
+                        offlineBytes = offlineBytes,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onThemeChange = { vm.setThemeMode(it) },
                         onWifiQualityChange = { vm.setWifiQuality(it) },
                         onCellularQualityChange = { vm.setCellularQuality(it) },
+                        onDownloadQualityChange = { vm.setDownloadQuality(it) },
+                        onOfflineModeChange = { vm.setOfflineMode(it) },
+                        onOpenDownloads = { vm.openDownloads() },
+                        onDeleteAllOffline = { vm.deleteAllOffline() },
                         onNormalizeChange = { vm.setNormalizeVolume(it) },
                         onAutoplayChange = { vm.setAutoplay(it) },
                         onCrossfadeChange = { vm.setCrossfade(it) },
@@ -299,6 +405,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
                     )
                 }
+            }
             }
         }
 
@@ -325,6 +432,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     isLoading = playerState.isLoading,
                     progress = progress,
                     isLiked = likedIds.contains(currentTrack.id),
+                    isOffline = offlineUi.downloadedIds.contains(currentTrack.id),
+                    localCoverFile = offlineUi.coverFiles[currentTrack.id],
                     palette = palette,
                     onOpenFullPlayer = { vm.openFullPlayer() },
                     onToggleLike = { vm.repo.toggleLike(currentTrack) },
@@ -358,6 +467,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     state = playerState,
                     isLiked = likedIds.contains(track.id),
                     likedIds = likedIds,
+                    offlineUi = offlineUi,
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
                     playbackSpeed = prefs.playbackSpeed.toFloat(),
@@ -365,6 +475,9 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     onClose = { vm.closeFullPlayer() },
                     onArtistsClick = { vm.onFullPlayerArtistsTapped(it) },
                     onToggleLike = { vm.repo.toggleLike(track) },
+                    onDownloadTrack = { vm.downloadTrack(it) },
+                    onCancelDownload = { vm.cancelDownload(it) },
+                    onDeleteDownload = { vm.deleteOfflineTrack(it) },
                     onTogglePlayPause = { vm.player.togglePlayPause() },
                     onPrevious = { vm.player.previous() },
                     onNext = { vm.player.next(manual = true) },
@@ -396,9 +509,14 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
             TrackActionsBottomSheet(
                 track = actionTrack,
                 isLiked = likedIds.contains(actionTrack.id),
+                isDownloaded = offlineUi.downloadedIds.contains(actionTrack.id),
+                isDownloading = offlineUi.progressMap.containsKey(actionTrack.id),
                 playlists = library.playlists,
                 palette = palette,
                 onToggleLike = { vm.repo.toggleLike(actionTrack) },
+                onDownload = { vm.downloadTrack(actionTrack) },
+                onCancelDownload = { vm.cancelDownload(actionTrack.id) },
+                onDeleteDownload = { vm.deleteOfflineTrack(actionTrack.id) },
                 onPlayNext = { vm.player.playNext(actionTrack) },
                 onAddToQueue = { vm.player.addToQueue(actionTrack) },
                 onStartMix = { vm.player.playMix(actionTrack, "Mix • ${actionTrack.title}") },

@@ -68,7 +68,9 @@ data class UserPrefs(
     val crossfadeSeconds: Double = 0.0,
     val playbackSpeed: Double = 1.0,
     val repeatMode: RepeatMode = RepeatMode.OFF,
-    val shuffle: Boolean = false
+    val shuffle: Boolean = false,
+    val offlineMode: Boolean = false,
+    val downloadQuality: AudioQuality = AudioQuality.ZS
 )
 
 class LibraryRepository(private val context: Context) {
@@ -95,6 +97,8 @@ class LibraryRepository(private val context: Context) {
         val SPEED = doublePreferencesKey("zs.speed")
         val REPEAT = stringPreferencesKey("zs.repeat")
         val SHUFFLE = booleanPreferencesKey("zs.shuffle")
+        val OFFLINE_MODE = booleanPreferencesKey("zs.offlineMode")
+        val DOWNLOAD_QUALITY = stringPreferencesKey("zs.downloadQuality")
     }
 
     init {
@@ -109,7 +113,10 @@ class LibraryRepository(private val context: Context) {
                 crossfadeSeconds = map[Keys.CROSSFADE] ?: 0.0,
                 playbackSpeed = map[Keys.SPEED] ?: 1.0,
                 repeatMode = map[Keys.REPEAT]?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.OFF,
-                shuffle = map[Keys.SHUFFLE] ?: false
+                shuffle = map[Keys.SHUFFLE] ?: false,
+                offlineMode = map[Keys.OFFLINE_MODE] ?: false,
+                downloadQuality = map[Keys.DOWNLOAD_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
+                    ?.takeIf { it != AudioQuality.AUTO } ?: AudioQuality.ZS
             )
         }
     }
@@ -157,6 +164,8 @@ class LibraryRepository(private val context: Context) {
                         p[Keys.SPEED] = next.playbackSpeed
                         p[Keys.REPEAT] = next.repeatMode.name
                         p[Keys.SHUFFLE] = next.shuffle
+                        p[Keys.OFFLINE_MODE] = next.offlineMode
+                        p[Keys.DOWNLOAD_QUALITY] = next.downloadQuality.name
                     }
                 }
             }

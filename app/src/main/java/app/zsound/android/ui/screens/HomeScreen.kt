@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -46,6 +47,7 @@ import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSMix
 import app.zsound.android.model.sizedThumb
+import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ShelfSection
 import app.zsound.android.ui.components.ShimmerBox
 import app.zsound.android.ui.components.TrackCard
@@ -63,9 +65,14 @@ fun HomeScreen(
     library: LibraryPayload,
     zsMixes: List<ZSMix>,
     currentTrackId: String?,
+    offlineMode: Boolean,
+    offlineTracks: List<Track>,
+    offlineUi: OfflineUiSnapshot,
     bottomPadding: androidx.compose.ui.unit.Dp,
     palette: ZSPalette,
     onRefresh: () -> Unit,
+    onDisableOffline: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onPlayTrack: (Track, List<Track>, String) -> Unit,
     onOpenCollection: (CollectionItem) -> Unit,
     onOpenMix: (ZSMix) -> Unit,
@@ -128,6 +135,85 @@ fun HomeScreen(
                 }
             }
 
+            if (offlineMode) {
+                if (offlineTracks.isEmpty()) {
+                    item(key = "offline_empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = palette.accentLight,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Aucun titre téléchargé",
+                                color = palette.textPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Télécharge tes morceaux avec ↓ ou désactive le mode hors-ligne.",
+                                color = palette.textMuted,
+                                fontSize = 13.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = onDisableOffline,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                shape = CircleShape
+                            ) {
+                                Text("Désactiver le mode hors-ligne", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "offline_available") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Disponibles hors-ligne",
+                                    color = palette.textPrimary,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Tout voir",
+                                    color = palette.accentLight,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable(onClick = onOpenDownloads).padding(4.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                itemsIndexed(offlineTracks.take(20), key = { idx, it -> "off_${idx}_${it.id}" }) { _, t ->
+                                    TrackCard(
+                                        track = t,
+                                        isActive = t.id == currentTrackId,
+                                        palette = palette,
+                                        offlineUi = offlineUi,
+                                        onClick = { onPlayTrack(t, offlineTracks, "Téléchargements") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             if (quickGridTracks.isNotEmpty()) {
                 item(key = "quick_grid") {
                     Column(
@@ -146,6 +232,7 @@ fun HomeScreen(
                                         track = t,
                                         isActive = t.id == currentTrackId,
                                         palette = palette,
+                                        offlineUi = offlineUi,
                                         modifier = Modifier.weight(1f),
                                         onClick = { onPlayTrack(t, quickGridTracks, "Écoutés récemment") }
                                     )
@@ -177,6 +264,7 @@ fun HomeScreen(
                                     track = t,
                                     isActive = t.id == currentTrackId,
                                     palette = palette,
+                                    offlineUi = offlineUi,
                                     onClick = { onPlayTrack(t, resumeTracks, "Reprendre") }
                                 )
                             }
@@ -233,6 +321,7 @@ fun HomeScreen(
                                     track = t,
                                     isActive = t.id == currentTrackId,
                                     palette = palette,
+                                    offlineUi = offlineUi,
                                     onClick = {
                                         onPlayTrack(
                                             t,
@@ -292,11 +381,13 @@ fun HomeScreen(
                         shelf = shelf,
                         currentTrackId = currentTrackId,
                         palette = palette,
+                        offlineUi = offlineUi,
                         onTrackClick = onPlayTrack,
                         onCollectionClick = onOpenCollection
                     )
                 }
             }
+            } // end !offlineMode
         }
     }
 }
@@ -306,6 +397,7 @@ private fun QuickGridCard(
     track: Track,
     isActive: Boolean,
     palette: ZSPalette,
+    offlineUi: OfflineUiSnapshot,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -318,7 +410,7 @@ private fun QuickGridCard(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
-            model = sizedThumb(track.thumbnail, 160),
+            model = offlineUi.coverModel(track, 160),
             contentDescription = track.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
