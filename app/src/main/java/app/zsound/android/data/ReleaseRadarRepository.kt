@@ -1,6 +1,7 @@
 package app.zsound.android.data
 
 import android.content.Context
+import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.DiscographyHelper
 import app.zsound.android.model.ReleaseBadge
@@ -16,8 +17,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 @Serializable
 private data class DiskRadarPayload(
@@ -42,7 +50,10 @@ class ReleaseRadarRepository(context: Context) {
     private fun readDiskCache() {
         if (!cacheFile.exists()) return
         val parsed = runCatching { json.decodeFromString<DiskRadarPayload>(cacheFile.readText()) }.getOrNull() ?: return
-        _items.value = parsed.items
+        val now = System.currentTimeMillis()
+        _items.value = parsed.items.filter {
+            DiscographyHelper.isWithinFreshnessWindow(it.releaseDateMs, it.releaseYear, maxDays = 30, nowMs = now)
+        }
         lastLoadedAtMs = parsed.savedAtMs
     }
 
@@ -54,10 +65,19 @@ class ReleaseRadarRepository(context: Context) {
         }
     }
 
-    fun isStale(): Boolean = _items.value.isEmpty() || (System.currentTimeMillis() - lastLoadedAtMs) > 6 * 3600_000L
+    fun isStale(): Boolean = _items.value.isEmpty() || (System.currentTimeMillis() - lastLoadedAtMs) > 3 * 3600_000L
+
+    fun itemFor(collectionId: String): ReleaseRadarItem? =
+        _items.value.firstOrNull { it.id == collectionId || it.collection.id == collectionId }
+
+    private data class ItunesHint(val normTitle: String, val dateMs: Long, val releaseType: String?)
 
     suspend fun refresh(library: LibraryPayload, force: Boolean = true): List<ReleaseRadarItem> = withContext(Dispatchers.IO) {
         if (!force && !isStale()) return@withContext _items.value
+        if (force) {
+            runCatching { cacheFile.delete() }
+            lastLoadedAtMs = 0L
+        }
 
         val followed = library.saved.filter { it.kind == CollectionKind.ARTIST }
         val topArtists = RecommendationEngine.topRecommendedArtists(library.recommendationState, 5)
@@ -89,37 +109,157 @@ class ReleaseRadarRepository(context: Context) {
 
         val now = System.currentTimeMillis()
         val collected = coroutineScope {
-            targets.mapIndexed { idx, (artistId, artistName) ->
+            targets.map { (artistId, artistName) ->
                 async {
-                    val page = runCatching { YouTubeClient.artist(artistId) }.getOrNull() ?: return@async emptyList()
+                    val pageDeferred = async { runCatching { YouTubeClient.artist(artistId, forceRefresh = force) }.getOrNull() }
+                    val hintsDeferred = async { fetchItunesHints(artistName) }
+                    val page = pageDeferred.await() ?: return@async emptyList()
+                    val hints = hintsDeferred.await()
+                    val displayArtist = page.name.ifBlank { artistName }
                     val discog = DiscographyHelper.categorize(page, nowMs = now)
-                    val candidates = (discog.singles.take(2) + discog.albumsAndEPs.take(1)).take(3)
-                    candidates.mapIndexed { pos, col ->
+
+                    val buckets = listOf(
+                        discog.singles.take(3),
+                        discog.albumsAndEPs.take(2),
+                        discog.appearsOnCollections.take(3)
+                    )
+                    val candidates = mutableListOf<Pair<CollectionItem, Boolean>>()
+                    val seenCand = HashSet<String>()
+                    for (bucket in buckets) {
+                        bucket.forEachIndexed { pos, col ->
+                            if (seenCand.add(col.id)) {
+                                candidates.add(col to (pos == 0))
+                            }
+                        }
+                    }
+
+                    val out = mutableListOf<ReleaseRadarItem>()
+                    for ((col, isTopInShelf) in candidates) {
                         val yr = DiscographyHelper.extractYear("${col.title} ${col.subtitle}")
-                        val badge = DiscographyHelper.isRecentDrop(col.subtitle, yr, isTopItem = pos == 0, nowMs = now)
-                        val score = (yr ?: 0) * 100 +
-                            when (badge) {
-                                ReleaseBadge.TODAY -> 50
-                                ReleaseBadge.NEW -> 25
-                                ReleaseBadge.NONE -> 0
-                            } + (10 - idx).coerceAtLeast(0) - pos
-                        ReleaseRadarItem(
-                            id = col.id,
-                            collection = col,
-                            artistName = page.name.ifBlank { artistName },
-                            artistId = page.id,
-                            releaseYear = yr,
-                            badge = badge,
-                            sortScore = score
+                        val hint = matchHint(col.title, hints)
+                        val explicitDateMs = DiscographyHelper.parseExplicitDateMs(col.subtitle, nowMs = now)
+                        val exactDateMs = hint?.dateMs ?: explicitDateMs
+                        val effectiveYear = exactDateMs?.let {
+                            Calendar.getInstance().apply { timeInMillis = it }.get(Calendar.YEAR)
+                        } ?: yr
+
+                        if (!DiscographyHelper.isWithinFreshnessWindow(exactDateMs, effectiveYear, maxDays = 30, nowMs = now)) {
+                            continue
+                        }
+                        if (exactDateMs == null && !isTopInShelf) continue
+
+                        val cleanType = (hint?.releaseType ?: DiscographyHelper.releaseTypeLabel(col)).ifBlank { "Single" }
+                        val badge = when {
+                            DiscographyHelper.isReleasedToday(exactDateMs, col.subtitle, nowMs = now) -> ReleaseBadge.TODAY
+                            exactDateMs != null -> {
+                                val days = ((now - exactDateMs) / 86_400_000L).toInt()
+                                if (days <= 7) ReleaseBadge.NEW else ReleaseBadge.NONE
+                            }
+                            else -> DiscographyHelper.isRecentDrop(col.subtitle, effectiveYear, isTopItem = isTopInShelf, nowMs = now)
+                        }
+                        val epochSec = when {
+                            exactDateMs != null -> (exactDateMs / 1000L).toInt()
+                            badge == ReleaseBadge.TODAY -> (now / 1000L - 3600L).toInt()
+                            badge == ReleaseBadge.NEW -> (now / 1000L - 10L * 86_400L).toInt()
+                            else -> (now / 1000L - 25L * 86_400L).toInt()
+                        }
+                        out.add(
+                            ReleaseRadarItem(
+                                id = col.id,
+                                collection = col,
+                                artistName = displayArtist,
+                                artistId = page.id,
+                                releaseYear = effectiveYear,
+                                releaseDateMs = exactDateMs,
+                                releaseType = cleanType,
+                                badge = badge,
+                                sortScore = epochSec
+                            )
                         )
                     }
+                    out
                 }
             }.awaitAll().flatten()
         }
 
-        val sorted = collected.sortedByDescending { it.sortScore }.distinctBy { it.id }.take(24)
+        val seenCol = HashSet<String>()
+        val seenNorm = HashSet<String>()
+        val sorted = collected
+            .sortedWith(compareByDescending<ReleaseRadarItem> { it.sortScore }.thenBy { it.collection.title.lowercase(Locale.ROOT) })
+            .filter { item ->
+                if (!seenCol.add(item.id)) return@filter false
+                seenNorm.add("${normalizeTitle(item.collection.title)}|${item.artistName.lowercase(Locale.ROOT)}")
+            }
+            .take(24)
         _items.value = sorted
         saveDiskCache(sorted)
         sorted
+    }
+
+    private fun normalizeTitle(raw: String): String {
+        val noParens = raw.substringBefore("(").substringBefore("[")
+        val decomposed = Normalizer.normalize(noParens, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return decomposed.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    private fun matchHint(title: String, hints: List<ItunesHint>): ItunesHint? {
+        val needle = normalizeTitle(title)
+        if (needle.isEmpty()) return null
+        return hints.firstOrNull { it.normTitle == needle }
+            ?: hints.firstOrNull { it.normTitle.contains(needle) || needle.contains(it.normTitle) }
+    }
+
+    private fun fetchItunesHints(artistName: String): List<ItunesHint> {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return emptyList()
+        val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrNull() ?: return emptyList()
+        val req = Request.Builder()
+            .url("https://itunes.apple.com/search?term=$encoded&entity=album&country=FR&limit=15")
+            .header("User-Agent", "Zsound/1.0")
+            .build()
+        val body = runCatching {
+            YouTubeClient.okHttp.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val rows = root.optJSONArray("results") ?: return emptyList()
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val normArtist = normalizeTitle(clean)
+        val out = mutableListOf<ItunesHint>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val rowArtist = normalizeTitle(row.optString("artistName"))
+            if (normArtist.isNotEmpty() && rowArtist.isNotEmpty() && !rowArtist.contains(normArtist) && !normArtist.contains(rowArtist)) {
+                continue
+            }
+            val colName = row.optString("collectionName")
+            val dateStr = row.optString("releaseDate")
+            if (colName.isBlank() || dateStr.isBlank()) continue
+            val dateMs = runCatching { isoFmt.parse(dateStr)?.time }.getOrNull() ?: continue
+            val trackCount = row.optInt("trackCount", 0)
+            val lowName = colName.lowercase(Locale.ROOT)
+            val kind = when {
+                lowName.contains("- single") || trackCount in 1..2 -> "Single"
+                lowName.contains("- ep") || trackCount in 3..6 -> "EP"
+                trackCount > 6 -> "Album"
+                else -> null
+            }
+            val cleanCol = normalizeTitle(
+                colName.replace(" - Single", "", ignoreCase = true).replace(" - EP", "", ignoreCase = true)
+            )
+            if (cleanCol.isNotEmpty()) {
+                out.add(ItunesHint(cleanCol, dateMs, kind))
+            }
+        }
+        return out
     }
 }

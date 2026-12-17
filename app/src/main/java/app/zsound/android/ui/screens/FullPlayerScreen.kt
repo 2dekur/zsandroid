@@ -332,8 +332,9 @@ fun FullPlayerScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     // Multi-artist sheet ONLY opened from this explicit tap in FullPlayerScreen
+                    val resolvedNames = track.resolvedArtists.joinToString(" • ") { it.name }.ifBlank { track.artist }
                     Text(
-                        text = track.artist,
+                        text = resolvedNames,
                         color = palette.accentLight,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,

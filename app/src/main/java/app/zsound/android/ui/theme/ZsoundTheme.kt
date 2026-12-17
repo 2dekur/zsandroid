@@ -1,10 +1,17 @@
 package app.zsound.android.ui.theme
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.LruCache
 import androidx.annotation.RequiresApi
+import coil.Coil
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +36,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zsound.android.model.AppThemeMode
+import app.zsound.android.model.sizedThumb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 @Immutable
 data class ZSPalette(
@@ -61,7 +72,7 @@ data class ZSPalette(
                 textSecondary = Color(0xFFD4D4D8),
                 textMuted = Color(0xFFA1A1AA),
                 edge = Color.White.copy(alpha = 0.11f),
-                glassBg = Color(0xFF0E1018).copy(alpha = 0.78f)
+                glassBg = Color(0xFF0E1018).copy(alpha = 0.90f)
             )
             AppThemeMode.ZSOUND -> ZSPalette(
                 isAmoled = false,
@@ -76,7 +87,7 @@ data class ZSPalette(
                 textSecondary = Color(0xFFD7DEEC),
                 textMuted = Color(0xFFA1A1AA),
                 edge = Color.White.copy(alpha = 0.10f),
-                glassBg = Color(0xFF0D152C).copy(alpha = 0.76f)
+                glassBg = Color(0xFF0D152C).copy(alpha = 0.88f)
             )
         }
     }
@@ -119,7 +130,7 @@ half4 main(float2 fragCoord) {
     half gain = clamp(half(1.0) - Y * half(1.0 - maxLuma), half(0.0), half(1.0));
     half3 adjusted = mix(half3(gain * Y), gain * src.rgb, half(1.0) + half(0.3) * (half(1.0) - gain));
 
-    half3 tinted = mix(adjusted, half3(tintColor.rgb), half(tintColor.a * 0.55));
+    half3 tinted = mix(adjusted, half3(tintColor.rgb), half(tintColor.a * 0.78));
     // Upper specular glint & press boost
     float upperLight = smoothstep(halfSize.y * 0.6, -halfSize.y, p.y);
     tinted += half3(0.08 * upperLight + 0.06 * pressGlow);
@@ -163,7 +174,7 @@ fun GlassSurface(
     val cornerRadiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
     val isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isAndroid12Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val glassAlpha = if (isAndroid12Plus) 0.70f else 0.90f
+    val glassAlpha = if (isAndroid12Plus) 0.86f else 0.94f
     val borderBrush = Brush.linearGradient(
         colors = listOf(
             Color.White.copy(alpha = 0.34f),
@@ -178,7 +189,7 @@ fun GlassSurface(
                 Brush.verticalGradient(
                     colors = listOf(
                         palette.glassBg.copy(alpha = glassAlpha),
-                        palette.surface.copy(alpha = if (isAndroid12Plus) 0.82f else 0.95f)
+                        palette.surface.copy(alpha = if (isAndroid12Plus) 0.92f else 0.97f)
                     )
                 )
             )
@@ -262,4 +273,77 @@ fun colorFromHex(hex: String): Color {
     val clean = hex.trimStart('#')
     val rgb = clean.toLongOrNull(16) ?: 0x2A5BF0L
     return Color(0xFF000000L or (rgb and 0xFFFFFFL))
+}
+
+object DominantColorCache {
+    private val cache = LruCache<String, Int>(80)
+
+    fun clear() {
+        cache.evictAll()
+    }
+
+    suspend fun extract(context: Context, url: String): Color? {
+        if (url.isBlank()) return null
+        val thumb = sizedThumb(url, 64)
+        cache.get(thumb)?.let { return Color(it) }
+        return withContext(Dispatchers.Default) {
+            val req = ImageRequest.Builder(context)
+                .data(thumb)
+                .size(32, 32)
+                .allowHardware(false)
+                .build()
+            val result = runCatching { Coil.imageLoader(context).execute(req) }.getOrNull() as? SuccessResult
+            val drawable = result?.drawable ?: return@withContext null
+            val bmp = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@withContext null
+            val sampled = sampleBitmap(bmp) ?: return@withContext null
+            cache.put(thumb, sampled)
+            Color(sampled)
+        }
+    }
+
+    private fun sampleBitmap(bmp: Bitmap): Int? {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return null
+        var weightedR = 0.0
+        var weightedG = 0.0
+        var weightedB = 0.0
+        var totalWeight = 0.0
+        val stepX = (w / 16).coerceAtLeast(1)
+        val stepY = (h / 16).coerceAtLeast(1)
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = bmp.getPixel(x, y)
+                val r = AndroidColor.red(px) / 255.0
+                val g = AndroidColor.green(px) / 255.0
+                val b = AndroidColor.blue(px) / 255.0
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val sat = if (maxC > 0) (maxC - minC) / maxC else 0.0
+                val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                if (lum in 0.07..0.93) {
+                    val weight = (0.25 + sat * 2.2) * (1.15 - abs(lum - 0.5))
+                    weightedR += r * weight
+                    weightedG += g * weight
+                    weightedB += b * weight
+                    totalWeight += weight
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        if (totalWeight <= 0.0) return null
+        val hsv = FloatArray(3)
+        AndroidColor.RGBToHSV(
+            ((weightedR / totalWeight) * 255).toInt().coerceIn(0, 255),
+            ((weightedG / totalWeight) * 255).toInt().coerceIn(0, 255),
+            ((weightedB / totalWeight) * 255).toInt().coerceIn(0, 255),
+            hsv
+        )
+        hsv[1] = (hsv[1] * 1.15f).coerceIn(0.32f, 0.88f)
+        hsv[2] = hsv[2].coerceIn(0.38f, 0.58f)
+        return AndroidColor.HSVToColor(hsv)
+    }
 }

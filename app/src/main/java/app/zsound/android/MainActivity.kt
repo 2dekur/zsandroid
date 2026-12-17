@@ -183,6 +183,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         item = currentDest.item,
                         isSaved = vm.repo.isSaved(currentDest.item.id),
                         likedIds = likedIds,
+                        librarySaved = library.saved,
+                        radarMatch = vm.radarItemFor(currentDest.item.id),
                         currentTrackId = playerState.current?.id,
                         offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
@@ -196,7 +198,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.PLAYLIST, currentDest.item.id), shuf)
                         },
-                        onTrackMore = { vm.openTrackActions(it) }
+                        onTrackMore = { vm.openTrackActions(it) },
+                        onOpenArtistCredit = { vm.openArtistCredit(it) }
                     )
                     is NavDestination.ArtistDetail -> ArtistDetailScreen(
                         artistId = currentDest.artistId,
@@ -230,10 +233,13 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     )
                     NavDestination.ReleaseRadar -> ReleaseRadarScreen(
                         radarState = releaseRadarState,
+                        savedIds = library.saved.mapTo(HashSet()) { it.id },
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onBack = { vm.popDestination() },
                         onRefresh = { vm.refreshReleaseRadar(force = true) },
+                        onPlayCollection = { vm.playCollectionById(it) },
+                        onToggleSave = { vm.repo.toggleSave(it) },
                         onOpenCollection = { vm.openCollection(it) },
                         onOpenArtist = { id, name -> vm.openArtist(id, name) }
                     )
@@ -444,6 +450,13 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.32f to palette.bg.copy(alpha = 0.88f),
+                        0.72f to palette.bg
+                    )
+                )
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally

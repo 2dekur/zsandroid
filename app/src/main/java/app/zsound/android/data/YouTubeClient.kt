@@ -523,14 +523,16 @@ object YouTubeClient {
         return CollectionPage(item.id, item.kind, title, strapArtist, strapArtistId, subtitle, thumb, tracks)
     }
 
-    suspend fun artist(id: String): ArtistPage? {
+    suspend fun artist(id: String, forceRefresh: Boolean = false): ArtistPage? {
         val now = System.currentTimeMillis()
-        artistMemCache[id]?.takeIf { it.expiresAtMs > now }?.let { return it.value }
-        artistDiskFile(id)?.takeIf { it.exists() && it.length() > 2 }?.let { file ->
-            val env = runCatching { codec.decodeFromString<DiskArtistEnvelope>(file.readText()) }.getOrNull()
-            if (env != null && (now - env.savedAtMs) < 30 * 60_000L) {
-                artistMemCache[id] = CachedEntry(env.page, env.savedAtMs + 30 * 60_000L)
-                return env.page
+        if (!forceRefresh) {
+            artistMemCache[id]?.takeIf { it.expiresAtMs > now }?.let { return it.value }
+            artistDiskFile(id)?.takeIf { it.exists() && it.length() > 2 }?.let { file ->
+                val env = runCatching { codec.decodeFromString<DiskArtistEnvelope>(file.readText()) }.getOrNull()
+                if (env != null && (now - env.savedAtMs) < 30 * 60_000L) {
+                    artistMemCache[id] = CachedEntry(env.page, env.savedAtMs + 30 * 60_000L)
+                    return env.page
+                }
             }
         }
 

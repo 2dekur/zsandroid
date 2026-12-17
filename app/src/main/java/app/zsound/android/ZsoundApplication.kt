@@ -6,6 +6,7 @@ import app.zsound.android.data.OfflineRepository
 import app.zsound.android.data.ReleaseRadarRepository
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.player.PlayerController
+import app.zsound.android.ui.theme.DominantColorCache
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -36,6 +37,7 @@ class ZsoundApplication : Application(), ImageLoaderFactory {
         if (level >= TRIM_MEMORY_BACKGROUND) {
             Coil.imageLoader(this).memoryCache?.clear()
             YouTubeClient.clearMemoryCaches()
+            DominantColorCache.clear()
         }
     }
 

@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7"
+            VER="0.0.7.1"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,10 +75,9 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Pages artistes complètes façon Spotify : bannière dégradée `#000000`, boutons Lire / Aléatoire / Suivre / Mix Artiste, Dernière sortie (`NOUVEAU` / `SORTI AUJOURD'HUI`), Titres populaires, Albums & EP, Singles, Apparaît sur (Feats), filtres rapides (`Tout`, `Albums`, `Singles`, `Feats`), tri chronologique par année, stats d'écoute locales et crédits feats cliquables
-            - Radar des sorties du vendredi : section Nouveautés / Sorties de la semaine sur l'accueil avec écran dédié et option de notification locale le vendredi matin (09h00)
-            - Recherche instantanée : frappe fluide (~150 ms avec annulation des requêtes obsolètes), carte Meilleur résultat avec bouton Play direct, filtre `Feats` et suppression d'un historique récent par swipe
-            - Importation & exportation de playlists : import local par lien public (Spotify, Apple Music, Deezer) ou fichier (`.csv`, `.m3u`, `.m3u8`, `.json`) avec barre de progression et récapitulatif des titres introuvables, plus export `.json` / `.m3u` pour transférer entre iOS, Android et Windows
-            - Optimisation 60/120 Hz & stabilité : cache mémoire/disque des profils artistes et recherches, nettoyage mémoire automatique et décodage d'images optimisé
+            - Radar des sorties corrigé : tri chronologique strict par date décroissante, fenêtre fraîcheur 30 jours (sans vieux albums), label unique (`Single` / `EP` / `Album`) + date relative (`Aujourd'hui`, `Il y a 2 j`...), vrais feats inclus et pull-to-refresh réel sans cache
+            - Actions rapides dans le Radar : bouton Play direct et menu « ... » discret à la place de la silhouette
+            - Page Single / Album façon Spotify (thème OLED Zsound) : dégradé ambiant extrait de la couleur dominante de la pochette vers `#000000`, titres et métadonnées alignés à gauche, mini-avatars empilés + artistes en feat cliquables et badge « Aujourd'hui · Dernière sortie »
+            - Lisibilité & optimisation : fond du mini-lecteur et de la barre de navigation plus opaque, cache couleur dominante nettoyé en arrière-plan et affichage complet des artistes crédités dans le lecteur
           files: Zsound-android.apk
           make_latest: true

@@ -478,4 +478,24 @@ class CoreLogicTest {
         assertEquals(204, PlaylistLinkImporter.parseIsoDuration("PT3M24S"))
         assertEquals(3725, PlaylistLinkImporter.parseIsoDuration("PT1H2M5S"))
     }
+
+    @Test
+    fun featExtractionCleanSubtitleAndRadarFreshnessWork() {
+        val feats = ArtistParser.extractFeaturedArtists("Hans Kazan 2.0 (avec Leto et La Mano 1.9)")
+        assertEquals(listOf("Leto", "La Mano 1.9"), feats)
+
+        val hk = Track(id = "hk1", title = "Hans Kazan 2.0 (avec Leto et La Mano 1.9)", artist = "Dopebwoy", artistId = "UCd")
+        assertEquals(listOf("Dopebwoy", "Leto", "La Mano 1.9"), hk.resolvedArtists.map { it.name })
+
+        val singleCol = CollectionItem(id = "MPREs1", kind = CollectionKind.ALBUM, title = "Hans Kazan 2.0", subtitle = "Single · 2026")
+        assertEquals("Single · 2026", singleCol.displaySubtitle)
+        assertEquals("Single", DiscographyHelper.releaseTypeLabel(singleCol))
+
+        val nowMs = System.currentTimeMillis()
+        assertEquals("Aujourd'hui", DiscographyHelper.relativeDateLabel(nowMs, 2026, nowMs))
+        val old2022Ms = nowMs - 4L * 365L * 86_400_000L
+        assertFalse(DiscographyHelper.isWithinFreshnessWindow(old2022Ms, 2022, maxDays = 30, nowMs = nowMs))
+        assertFalse(DiscographyHelper.isWithinFreshnessWindow(null, 2022, maxDays = 30, nowMs = nowMs))
+        assertTrue(DiscographyHelper.isWithinFreshnessWindow(nowMs, 2026, maxDays = 30, nowMs = nowMs))
+    }
 }

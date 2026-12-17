@@ -3,6 +3,7 @@ package app.zsound.android.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,12 +58,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.ArtistDiscographyCategory
@@ -71,9 +76,11 @@ import app.zsound.android.model.CollectionPage
 import app.zsound.android.model.DiscographyHelper
 import app.zsound.android.model.MoodItem
 import app.zsound.android.model.ReleaseBadge
+import app.zsound.android.model.ReleaseRadarItem
 import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
 import app.zsound.android.model.TrackArtist
+import app.zsound.android.model.ZSEditorial
 import app.zsound.android.model.ZSMix
 import app.zsound.android.model.sizedThumb
 import app.zsound.android.ui.components.BatchOfflineDownloadButton
@@ -81,8 +88,10 @@ import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ShelfSection
 import app.zsound.android.ui.components.ShimmerBox
 import app.zsound.android.ui.components.TrackRow
+import app.zsound.android.ui.theme.DominantColorCache
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
+import app.zsound.android.ui.theme.colorFromHex
 import coil.compose.AsyncImage
 
 @Composable
@@ -90,6 +99,8 @@ fun CollectionDetailScreen(
     item: CollectionItem,
     isSaved: Boolean,
     likedIds: Set<String>,
+    librarySaved: List<CollectionItem> = emptyList(),
+    radarMatch: ReleaseRadarItem? = null,
     currentTrackId: String?,
     offlineUi: OfflineUiSnapshot,
     bottomPadding: Dp,
@@ -101,21 +112,34 @@ fun CollectionDetailScreen(
     onDeleteDownload: (String) -> Unit,
     onDownloadBatch: (List<Track>) -> Unit,
     onPlayTracks: (List<Track>, Int, String, Boolean?) -> Unit,
-    onTrackMore: (Track) -> Unit
+    onTrackMore: (Track) -> Unit,
+    onOpenArtistCredit: (TrackArtist) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var page by remember(item.id) { mutableStateOf<CollectionPage?>(null) }
     var isLoading by remember(item.id) { mutableStateOf(true) }
     var errorMsg by remember(item.id) { mutableStateOf<String?>(null) }
     var retryToken by remember(item.id) { mutableStateOf(0) }
+    var ambientColor by remember(item.id) { mutableStateOf<Color?>(null) }
 
     LaunchedEffect(item.id, retryToken) {
         isLoading = true
         errorMsg = null
+        if (item.thumbnail.isNotBlank()) {
+            DominantColorCache.extract(context, item.thumbnail)?.let { ambientColor = it }
+        }
         val res = runCatching { YouTubeClient.collection(item) }
         res.onSuccess { fetched ->
             page = fetched
             isLoading = false
-            if (fetched == null) errorMsg = "Contenu indisponible."
+            if (fetched == null) {
+                errorMsg = "Contenu indisponible."
+            } else {
+                val t = fetched.thumbnail.ifBlank { item.thumbnail }
+                if (t.isNotBlank()) {
+                    DominantColorCache.extract(context, t)?.let { ambientColor = it }
+                }
+            }
         }.onFailure { err ->
             isLoading = false
             errorMsg = err.message ?: "Erreur réseau"
@@ -134,101 +158,235 @@ fun CollectionDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(key = "col_header") {
-                Column(
+                val thumb = page?.thumbnail?.ifBlank { item.thumbnail } ?: item.thumbnail
+                val credits = page?.resolvedArtists.orEmpty()
+                val headerGlow = ambientColor ?: palette.accent
+                val isToday = DiscographyHelper.isReleasedToday(
+                    radarMatch?.releaseDateMs,
+                    page?.subtitle ?: item.subtitle
+                )
+                val cleanType = DiscographyHelper.releaseTypeLabel(item, trackCount = tracks.size.takeIf { it > 0 })
+                val yearText = radarMatch?.releaseYear?.toString()
+                    ?: DiscographyHelper.extractYear("${page?.subtitle.orEmpty()} ${item.subtitle}")?.toString()
+                val totalDuration = formatTotalDurationText(tracks)
+                val tracksText = if (tracks.size == 1) "1 titre" else "${tracks.size} titres"
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to headerGlow.copy(alpha = if (palette.isAmoled) 0.56f else 0.62f),
+                                0.52f to headerGlow.copy(alpha = if (palette.isAmoled) 0.20f else 0.26f),
+                                1.0f to palette.bg
+                            )
+                        )
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(210.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.cardFillStrong)
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.Start
                     ) {
-                        val thumb = page?.thumbnail?.ifBlank { item.thumbnail } ?: item.thumbnail
-                        AsyncImage(
-                            model = sizedThumb(thumb, 600),
-                            contentDescription = displayTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    if (item.isEditorialZS) {
-                                        scaleX = 1.07f
-                                        scaleY = 1.07f
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(216.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.cardFillStrong)
+                            ) {
+                                AsyncImage(
+                                    model = sizedThumb(thumb, 600),
+                                    contentDescription = displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            if (item.isEditorialZS) {
+                                                scaleX = 1.07f
+                                                scaleY = 1.07f
+                                            }
+                                        }
+                                )
+                                if (item.isEditorialZS) {
+                                    ZsoundLogoMark(
+                                        size = 30.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = displayTitle,
+                            color = palette.textPrimary,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Start
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        if (credits.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    credits.take(4).forEachIndexed { idx, credit ->
+                                        val savedThumb = librarySaved.firstOrNull {
+                                            it.kind == CollectionKind.ARTIST &&
+                                                (it.id == credit.browseId || it.title.equals(credit.name, ignoreCase = true))
+                                        }?.thumbnail
+                                        val avatarUrl = savedThumb ?: (if (idx == 0 && thumb.isNotBlank()) thumb else null)
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = (-7 * idx).dp)
+                                                .zIndex((10 - idx).toFloat())
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(colorFromHex(ZSEditorial.accentHex(credit.name)).copy(alpha = 0.88f))
+                                                .border(1.6.dp, palette.bg, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (!avatarUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = sizedThumb(avatarUrl, 96),
+                                                    contentDescription = credit.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = credit.name.take(1).uppercase(),
+                                                    color = Color.White,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                        )
-                        if (item.isEditorialZS) {
-                            ZsoundLogoMark(
-                                size = 30.dp,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
+                                val avatarOverlapShift = if (credits.size > 1) (-((credits.take(4).size - 1) * 7) + 8).dp else 8.dp
+                                Spacer(modifier = Modifier.width(avatarOverlapShift.coerceAtLeast(4.dp)))
+                                credits.forEachIndexed { idx, credit ->
+                                    if (idx > 0) {
+                                        Text(
+                                            text = " • ",
+                                            color = palette.textMuted,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    Text(
+                                        text = credit.name,
+                                        color = palette.textPrimary,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { onOpenArtistCredit(credit) }
+                                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                                    )
+                                }
+                            }
+                        } else if (!page?.artist.isNullOrBlank()) {
+                            Text(
+                                text = page?.artist.orEmpty(),
+                                color = palette.textPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Start
                             )
                         }
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = displayTitle,
-                        color = palette.textPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    val sub = page?.subtitle?.ifBlank { item.displaySubtitle } ?: item.displaySubtitle
-                    if (sub.isNotBlank()) {
+
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = sub,
-                            color = palette.textMuted,
-                            fontSize = 13.5.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, displayTitle, false)
-                            },
-                            enabled = tracks.isNotEmpty(),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                            shape = CircleShape
-                        ) {
-                            Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Lire", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, displayTitle, true)
-                            },
-                            enabled = tracks.isNotEmpty(),
-                            shape = CircleShape
-                        ) {
-                            Icon(Icons.Filled.Shuffle, null, tint = palette.textPrimary)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Aléatoire", color = palette.textPrimary)
-                        }
-                        IconButton(onClick = { onToggleSave(item) }) {
-                            Icon(
-                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = "Sauvegarder",
-                                tint = if (isSaved) palette.accentLight else palette.textPrimary
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isToday) {
+                                Text(
+                                    text = "Aujourd'hui · Dernière sortie",
+                                    color = palette.accentLight,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = " · ",
+                                    color = palette.textMuted,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                            val metaParts = if (isToday) {
+                                listOf(cleanType, tracksText, totalDuration)
+                            } else {
+                                listOf(cleanType, yearText.orEmpty(), tracksText, totalDuration)
+                            }.filter { it.isNotBlank() }
+                            Text(
+                                text = metaParts.joinToString(" · "),
+                                color = palette.textMuted,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        BatchOfflineDownloadButton(
-                            tracks = tracks,
-                            offlineUi = offlineUi,
-                            palette = palette,
-                            onDownloadBatch = onDownloadBatch,
-                            onCancelDownload = onCancelDownload
-                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { onToggleSave(item) }) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = "Sauvegarder",
+                                    tint = if (isSaved) palette.accentLight else palette.textPrimary
+                                )
+                            }
+                            BatchOfflineDownloadButton(
+                                tracks = tracks,
+                                offlineUi = offlineUi,
+                                palette = palette,
+                                onDownloadBatch = onDownloadBatch,
+                                onCancelDownload = onCancelDownload
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = {
+                                    if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, displayTitle, true)
+                                },
+                                enabled = tracks.isNotEmpty(),
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Filled.Shuffle, null, tint = palette.textPrimary)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Aléatoire", color = palette.textPrimary)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, displayTitle, false)
+                                },
+                                enabled = tracks.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Lire", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -1102,4 +1260,14 @@ internal fun TopBackBar(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+private fun formatTotalDurationText(tracks: List<Track>): String {
+    val totalSec = tracks.sumOf { it.seconds.coerceAtLeast(0) }
+    if (totalSec <= 0) return ""
+    val mins = totalSec / 60
+    if (mins < 60) return "$mins min"
+    val h = mins / 60
+    val m = mins % 60
+    return if (m == 0) "$h h" else "$h h $m min"
 }

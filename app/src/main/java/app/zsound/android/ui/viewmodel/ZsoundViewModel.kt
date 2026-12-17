@@ -627,6 +627,25 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun radarItemFor(collectionId: String): ReleaseRadarItem? =
+        radar.itemFor(collectionId)
+
+    fun playCollectionById(item: CollectionItem) {
+        viewModelScope.launch {
+            val page = runCatching { YouTubeClient.collection(item) }.getOrNull()
+            if (page == null || page.tracks.isEmpty()) {
+                player.showToast("Impossible de lancer cette sortie.")
+                return@launch
+            }
+            player.playList(
+                page.tracks,
+                0,
+                PlaySource(item.zsDisplayTitle, item.kind, item.id)
+            )
+            repo.rememberCollection(item)
+        }
+    }
+
     fun refreshReleaseRadar(force: Boolean = true) {
         if (repo.prefs.value.offlineMode) return
         if (!force && !radar.isStale()) {
@@ -635,7 +654,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         }
         radarJob?.cancel()
         radarJob = viewModelScope.launch {
-            _releaseRadarState.update { it.copy(isLoading = it.items.isEmpty()) }
+            _releaseRadarState.update { it.copy(isLoading = force || it.items.isEmpty()) }
             val fresh = runCatching { radar.refresh(repo.library.value, force = force) }.getOrDefault(radar.items.value)
             _releaseRadarState.value = ReleaseRadarUiState(items = fresh, isLoading = false)
         }

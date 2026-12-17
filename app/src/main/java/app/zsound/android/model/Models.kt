@@ -52,7 +52,12 @@ data class TrackArtist(
 object ArtistParser {
     private val ciSeparators = listOf(
         " featuring ", " feat. ", " feat ", " ft. ", " ft ",
-        " & ", " et "
+        " avec ", " with ", " & ", " et "
+    )
+
+    private val featClauseRegex = Regex(
+        "(?:\\(|\\[)?\\b(?:avec|with|featuring|feat\\.?|ft\\.?)\\s+([^\\)\\]]+)(?:\\)|\\])?",
+        RegexOption.IGNORE_CASE
     )
 
     fun splitArtistNames(raw: String): List<String> {
@@ -67,7 +72,11 @@ object ArtistParser {
             for (sep in ciSeparators) {
                 seg = replaceCaseInsensitive(seg, sep, ",")
             }
-            seg = seg.replace(" × ", ",").replace(" x ", ",")
+            seg = seg.replace(" × ", ",")
+                .replace(" x ", ",")
+                .replace(" • ", ",")
+                .replace(" · ", ",")
+                .replace(" / ", ",")
             for (piece in seg.split(",")) {
                 val clean = piece.trim()
                 if (clean.isEmpty()) continue
@@ -77,6 +86,42 @@ object ArtistParser {
             }
         }
         return out
+    }
+
+    fun extractFeaturedArtists(title: String): List<String> {
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        for (m in featClauseRegex.findAll(title)) {
+            val clause = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            for (name in splitArtistNames(clause)) {
+                if (seen.add(name.lowercase())) {
+                    out.add(name)
+                }
+            }
+        }
+        return out
+    }
+
+    fun merge(vararg lists: List<TrackArtist>): List<TrackArtist> {
+        val result = mutableListOf<TrackArtist>()
+        val indexByKey = HashMap<String, Int>()
+        for (list in lists) {
+            for (item in list) {
+                val cleanName = item.name.trim()
+                if (cleanName.isEmpty()) continue
+                val key = cleanName.lowercase()
+                val existingIdx = indexByKey[key]
+                if (existingIdx != null) {
+                    if (result[existingIdx].browseId.isNullOrEmpty() && !item.browseId.isNullOrEmpty()) {
+                        result[existingIdx] = result[existingIdx].copy(browseId = item.browseId)
+                    }
+                } else {
+                    indexByKey[key] = result.size
+                    result.add(TrackArtist(name = cleanName, browseId = item.browseId))
+                }
+            }
+        }
+        return result
     }
 
     private fun replaceCaseInsensitive(source: String, target: String, replacement: String): String {
@@ -100,15 +145,21 @@ data class Track(
 ) {
     val resolvedArtists: List<TrackArtist>
         get() {
-            if (!artists.isNullOrEmpty()) return artists
-            val names = ArtistParser.splitArtistNames(artist)
-            if (names.isEmpty()) {
-                val clean = artist.trim()
-                return if (clean.isEmpty()) emptyList() else listOf(TrackArtist(clean, artistId))
+            val primary = if (!artists.isNullOrEmpty()) {
+                artists
+            } else {
+                val names = ArtistParser.splitArtistNames(artist)
+                if (names.isEmpty()) {
+                    val clean = artist.trim()
+                    if (clean.isEmpty()) emptyList() else listOf(TrackArtist(clean, artistId))
+                } else {
+                    names.mapIndexed { idx, name ->
+                        TrackArtist(name = name, browseId = if (idx == 0) artistId else null)
+                    }
+                }
             }
-            return names.mapIndexed { idx, name ->
-                TrackArtist(name = name, browseId = if (idx == 0) artistId else null)
-            }
+            val titleFeats = ArtistParser.extractFeaturedArtists(title).map { TrackArtist(name = it, browseId = null) }
+            return ArtistParser.merge(primary, titleFeats)
         }
 }
 
@@ -127,9 +178,13 @@ data class CollectionItem(
         get() {
             val cleaned = ZSEditorial.cleanSubtitle(subtitle)
             val label = kind.labelFR
+            if (cleaned.isEmpty()) return label
+            val firstPart = cleaned.lowercase(Locale.ROOT).substringBefore("·").trim()
+            val hasTypePrefix = listOf("single", "ep", "album", "playlist", "compilation").any {
+                firstPart == it || firstPart.startsWith("$it ")
+            }
             return when {
-                cleaned.isEmpty() -> label
-                cleaned.startsWith(label) -> cleaned
+                hasTypePrefix || cleaned.startsWith(label) -> cleaned
                 kind == CollectionKind.ARTIST -> label
                 else -> "$label · $cleaned"
             }
@@ -281,7 +336,19 @@ data class CollectionPage(
     val subtitle: String,
     val thumbnail: String,
     val tracks: List<Track>
-)
+) {
+    val resolvedArtists: List<TrackArtist>
+        get() {
+            val headerList = ArtistParser.splitArtistNames(artist).mapIndexed { idx, name ->
+                TrackArtist(name = name, browseId = if (idx == 0) artistId else null)
+            }
+            val titleFeats = ArtistParser.extractFeaturedArtists(title).map {
+                TrackArtist(name = it, browseId = null)
+            }
+            val trackCredits = tracks.take(8).flatMap { it.resolvedArtists }
+            return ArtistParser.merge(headerList, titleFeats, trackCredits).take(8)
+        }
+}
 
 @Immutable
 @Serializable
@@ -320,9 +387,14 @@ data class ReleaseRadarItem(
     val artistName: String,
     val artistId: String,
     val releaseYear: Int?,
-    val badge: ReleaseBadge,
-    val sortScore: Int
-)
+    val releaseDateMs: Long? = null,
+    val releaseType: String = "",
+    val badge: ReleaseBadge = ReleaseBadge.NONE,
+    val sortScore: Int = 0
+) {
+    val resolvedReleaseType: String
+        get() = releaseType.ifBlank { DiscographyHelper.releaseTypeLabel(collection) }
+}
 
 @Immutable
 data class ArtistDiscography(
@@ -337,9 +409,111 @@ data class ArtistDiscography(
 
 object DiscographyHelper {
     private val yearRegex = Regex("\\b(19[5-9]\\d|20[0-3]\\d)\\b")
+    private val isoDateRegex = Regex("\\b(20[1-3]\\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])\\b")
+    private val daysAgoRegex = Regex("il\\s+y\\s+a\\s+(\\d{1,2})\\s*(?:j|jour|jours)\\b", RegexOption.IGNORE_CASE)
 
     fun extractYear(text: String): Int? =
         yearRegex.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    fun parseExplicitDateMs(text: String, nowMs: Long = System.currentTimeMillis()): Long? {
+        isoDateRegex.find(text)?.let { m ->
+            val yr = m.groupValues[1].toIntOrNull()
+            val mo = m.groupValues[2].toIntOrNull()
+            val day = m.groupValues[3].toIntOrNull()
+            if (yr != null && mo != null && day != null) {
+                return Calendar.getInstance().apply {
+                    set(yr, mo - 1, day, 12, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            }
+        }
+        val low = text.lowercase(Locale.ROOT)
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (low.contains("aujourd'hui") || low.contains("today")) {
+            return cal.timeInMillis
+        }
+        if (low.contains("hier") || low.contains("yesterday")) {
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            return cal.timeInMillis
+        }
+        daysAgoRegex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { days ->
+            cal.add(Calendar.DAY_OF_YEAR, -days)
+            return cal.timeInMillis
+        }
+        return null
+    }
+
+    fun releaseTypeLabel(item: CollectionItem, trackCount: Int? = null): String {
+        val low = "${item.subtitle} ${item.title}".lowercase(Locale.ROOT)
+        if (low.contains("single")) return "Single"
+        if (low.contains("ep")) return "EP"
+        if (item.kind == CollectionKind.PLAYLIST) return "Playlist"
+        if (low.contains("album")) return "Album"
+        if (trackCount != null && trackCount > 0) {
+            if (trackCount <= 2) return "Single"
+            if (trackCount <= 6) return "EP"
+        }
+        return if (item.kind == CollectionKind.ALBUM) "Album" else item.kind.labelFR
+    }
+
+    fun isReleasedToday(dateMs: Long?, subtitle: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (dateMs != null) {
+            val c1 = Calendar.getInstance().apply { timeInMillis = dateMs }
+            val c2 = Calendar.getInstance().apply { timeInMillis = nowMs }
+            return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+        }
+        val low = subtitle.lowercase(Locale.ROOT)
+        return low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti aujourd")
+    }
+
+    fun relativeDateLabel(dateMs: Long?, year: Int?, nowMs: Long = System.currentTimeMillis()): String {
+        if (dateMs != null) {
+            val startDate = Calendar.getInstance().apply {
+                timeInMillis = dateMs
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val startNow = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val days = ((startNow - startDate) / 86_400_000L).toInt()
+            return when {
+                days <= 0 -> "Aujourd'hui"
+                days == 1 -> "Hier"
+                days < 7 -> "Il y a $days j"
+                days <= 30 -> "Il y a ${(days / 7).coerceAtLeast(1)} sem."
+                else -> java.text.SimpleDateFormat("d MMM yyyy", Locale.FRENCH).format(java.util.Date(dateMs))
+            }
+        }
+        return year?.toString() ?: ""
+    }
+
+    fun isWithinFreshnessWindow(dateMs: Long?, year: Int?, maxDays: Int = 30, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (dateMs != null) {
+            val startDate = Calendar.getInstance().apply {
+                timeInMillis = dateMs
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val startNow = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val days = ((startNow - startDate) / 86_400_000L).toInt()
+            return days in -2..maxDays
+        }
+        if (year == null) return false
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val curYear = cal.get(Calendar.YEAR)
+        val curMonth = cal.get(Calendar.MONTH) + 1
+        return year >= curYear || (curMonth == 1 && year == curYear - 1)
+    }
 
     fun isRecentDrop(
         subtitle: String,
