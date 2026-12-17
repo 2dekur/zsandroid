@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.zsound.android.model.CollectionKind
@@ -102,6 +103,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
     val homeState by vm.homeState.collectAsState()
     val searchState by vm.searchState.collectAsState()
     val libraryFilter by vm.libraryFilter.collectAsState()
+    val updateState by vm.updateState.collectAsState()
+    val context = LocalContext.current
     val artistPicker by vm.artistPicker.collectAsState()
     val trackActionTarget by vm.trackActionTarget.collectAsState()
     val showPlaylistCreator by vm.showCreatePlaylistModal.collectAsState()
@@ -282,6 +285,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     )
                     RootTab.SETTINGS -> SettingsScreen(
                         prefs = prefs,
+                        updateState = updateState,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onThemeChange = { vm.setThemeMode(it) },
@@ -290,7 +294,9 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onNormalizeChange = { vm.setNormalizeVolume(it) },
                         onAutoplayChange = { vm.setAutoplay(it) },
                         onCrossfadeChange = { vm.setCrossfade(it) },
-                        onSpeedChange = { vm.setPlaybackSpeed(it) }
+                        onSpeedChange = { vm.setPlaybackSpeed(it) },
+                        onCheckUpdates = { vm.checkForUpdates() },
+                        onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
                     )
                 }
             }
@@ -354,6 +360,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     likedIds = likedIds,
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
+                    playbackSpeed = prefs.playbackSpeed.toFloat(),
                     palette = palette,
                     onClose = { vm.closeFullPlayer() },
                     onArtistsClick = { vm.onFullPlayerArtistsTapped(it) },
@@ -364,6 +371,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     onSeek = { vm.player.seekTo(it) },
                     onToggleShuffle = { vm.player.toggleShuffle() },
                     onCycleRepeat = { vm.player.cycleRepeat() },
+                    onSelectSpeed = { vm.setPlaybackSpeed(it) },
                     onSelectQueueIndex = { idx -> vm.player.playAt(idx, autoplay = true) },
                     onMoreTrack = { vm.openTrackActions(it) }
                 )

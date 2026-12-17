@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.zsound.android.data.LibraryRepository
@@ -88,6 +89,7 @@ class PlayerController(
     private var mixJob: Job? = null
 
     private var activeLoudnessDb: Double? = null
+    private var outgoingLoudnessDb: Double? = null
     private var activeAuthoritativeDuration: Double? = null
     private var standbyIndex: Int? = null
     private var standbyTrack: Track? = null
@@ -106,6 +108,7 @@ class PlayerController(
             if (playbackState == Player.STATE_READY) {
                 _state.update { it.copy(isLoading = false) }
                 refreshDurationFromActive()
+                triggerProactivePreload()
             } else if (playbackState == Player.STATE_ENDED) {
                 handleTrackEnded()
             }
@@ -129,8 +132,12 @@ class PlayerController(
     private fun buildPlayer(): ExoPlayer {
         val dsFactory = OkHttpDataSource.Factory(YouTubeClient.okHttp)
             .setUserAgent(YouTubeClient.PRODUCER_USER_AGENT)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 45_000, 600, 1_200)
+            .build()
         return ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -370,16 +377,25 @@ class PlayerController(
     fun next(manual: Boolean = true) {
         if (isCrossfading) {
             finishCrossfade()
-            return
         }
         val s = _state.value
         val cur = s.current
         if (manual && cur != null && (s.isPlaying || listenedSeconds > 0) && s.currentTimeSec < 30.0) {
             library.recordEarlySkip(cur)
         }
+        val targetIdx = when {
+            s.queue.indices.contains(s.index + 1) -> s.index + 1
+            s.repeatMode == RepeatMode.ALL && s.queue.isNotEmpty() -> 0
+            else -> null
+        }
         when {
-            s.queue.indices.contains(s.index + 1) -> playAt(s.index + 1)
-            s.repeatMode == RepeatMode.ALL && s.queue.isNotEmpty() -> playAt(0)
+            targetIdx != null -> {
+                if (standbyReady && standbyIndex == targetIdx && standbyTrack?.id == s.queue[targetIdx].id) {
+                    promoteStandbyInstant()
+                } else {
+                    playAt(targetIdx)
+                }
+            }
             library.prefs.value.autoplay && s.repeatMode == RepeatMode.OFF && cur != null -> {
                 scope.launch {
                     val lib = library.library.value
@@ -492,7 +508,6 @@ class PlayerController(
     private fun handleTrackEnded() {
         if (isCrossfading) {
             finishCrossfade()
-            return
         }
         if (_state.value.repeatMode == RepeatMode.ONE) {
             commitListen()
@@ -551,53 +566,49 @@ class PlayerController(
         }
     }
 
-    private fun beginCrossfade(durSec: Double) {
-        if (isCrossfading || standbyIndex == null || standbyTrack == null) return
-        isCrossfading = true
-        standbyPlayer.volume = 0f
-        standbyPlayer.playbackParameters = PlaybackParameters(library.prefs.value.playbackSpeed.toFloat())
-        standbyPlayer.playWhenReady = true
-        val startMs = System.currentTimeMillis()
-        val fadeMs = max(500L, (durSec * 1000.0).toLong())
-        crossfadeJob?.cancel()
-        crossfadeJob = scope.launch {
-            while (isCrossfading) {
-                val t = ((System.currentTimeMillis() - startMs).toDouble() / fadeMs).coerceIn(0.0, 1.0)
-                val angle = t * PI / 2.0
-                activePlayer.volume = (cos(angle).toFloat()) * gainFor(activeLoudnessDb)
-                standbyPlayer.volume = (sin(angle).toFloat()) * gainFor(standbyLoudnessDb)
-                if (t >= 1.0) {
-                    finishCrossfade()
-                    break
-                }
-                delay(33)
-            }
+    private fun triggerProactivePreload() {
+        if (isCrossfading) return
+        val s = _state.value
+        val q = s.queue
+        val nextIdx = when {
+            q.indices.contains(s.index + 1) -> s.index + 1
+            s.repeatMode == RepeatMode.ALL && q.isNotEmpty() && s.index != 0 -> 0
+            else -> null
+        }
+        if (nextIdx != null && standbyIndex != nextIdx) {
+            prepareStandby(nextIdx)
+        }
+        for (offset in 1..2) {
+            val idx = s.index + offset
+            if (idx !in q.indices) break
+            val id = q[idx].id
+            scope.launch { runCatching { resolveCached(id) } }
         }
     }
 
-    private fun finishCrossfade() {
-        crossfadeJob?.cancel()
-        isCrossfading = false
+    private fun beginCrossfade(durSec: Double) {
         val nextIdx = standbyIndex
         val nextTrack = standbyTrack
-        if (nextIdx == null || nextTrack == null || nextIdx !in _state.value.queue.indices) {
-            cancelCrossfade()
-            return
-        }
+        if (isCrossfading || nextIdx == null || nextTrack == null || nextIdx !in _state.value.queue.indices) return
+
+        // Switch UI, scrubber & MediaSession immediately to the incoming track (Spotify-style UX)
+        isCrossfading = true
         commitListen()
         activePlayer.removeListener(activeListener)
-        activePlayer.pause()
-        activePlayer.clearMediaItems()
 
-        val oldActive = activePlayer
+        standbyPlayer.volume = 0f
+        standbyPlayer.playbackParameters = PlaybackParameters(library.prefs.value.playbackSpeed.toFloat())
+        standbyPlayer.playWhenReady = true
+
+        val outgoingPlayer = activePlayer
         activePlayer = standbyPlayer
-        standbyPlayer = oldActive
+        standbyPlayer = outgoingPlayer
         activePlayer.addListener(activeListener)
         onSessionPlayerChanged?.invoke(activePlayer)
 
+        outgoingLoudnessDb = activeLoudnessDb
         activeLoudnessDb = standbyLoudnessDb
         activeAuthoritativeDuration = standbyAuthoritativeDuration
-        activePlayer.volume = gainFor(activeLoudnessDb)
 
         listenedTrack = nextTrack
         listenedSeconds = 0
@@ -621,6 +632,80 @@ class PlayerController(
         standbyStreamMeta = null
         library.recordTrackPlay(nextTrack)
         saveSession()
+
+        val startMs = System.currentTimeMillis()
+        val fadeMs = max(500L, (durSec * 1000.0).toLong())
+        crossfadeJob?.cancel()
+        crossfadeJob = scope.launch {
+            while (isCrossfading) {
+                val t = ((System.currentTimeMillis() - startMs).toDouble() / fadeMs).coerceIn(0.0, 1.0)
+                val angle = t * PI / 2.0
+                // standbyPlayer = outgoing track (fade-out), activePlayer = incoming track (fade-in)
+                standbyPlayer.volume = (cos(angle).toFloat()) * gainFor(outgoingLoudnessDb)
+                activePlayer.volume = (sin(angle).toFloat()) * gainFor(activeLoudnessDb)
+                if (t >= 1.0) {
+                    finishCrossfade()
+                    break
+                }
+                delay(33)
+            }
+        }
+    }
+
+    private fun finishCrossfade() {
+        crossfadeJob?.cancel()
+        isCrossfading = false
+        outgoingLoudnessDb = null
+        standbyPlayer.pause()
+        standbyPlayer.clearMediaItems()
+        activePlayer.volume = gainFor(activeLoudnessDb)
+        triggerProactivePreload()
+    }
+
+    private fun promoteStandbyInstant() {
+        val nextIdx = standbyIndex ?: return
+        val nextTrack = standbyTrack ?: return
+        if (nextIdx !in _state.value.queue.indices) return
+        commitListen()
+        activePlayer.removeListener(activeListener)
+        activePlayer.pause()
+        activePlayer.clearMediaItems()
+
+        val oldActive = activePlayer
+        activePlayer = standbyPlayer
+        standbyPlayer = oldActive
+        activePlayer.addListener(activeListener)
+        onSessionPlayerChanged?.invoke(activePlayer)
+
+        activeLoudnessDb = standbyLoudnessDb
+        activeAuthoritativeDuration = standbyAuthoritativeDuration
+        activePlayer.volume = gainFor(activeLoudnessDb)
+        activePlayer.playbackParameters = PlaybackParameters(library.prefs.value.playbackSpeed.toFloat())
+        activePlayer.playWhenReady = true
+
+        listenedTrack = nextTrack
+        listenedSeconds = 0
+        lastWholeSecond = -1
+        _state.update {
+            it.copy(
+                index = nextIdx,
+                current = nextTrack,
+                streamMeta = standbyStreamMeta,
+                isPlaying = true,
+                isLoading = false,
+                currentTimeSec = 0.0,
+                durationSec = activeAuthoritativeDuration ?: nextTrack.seconds.toDouble()
+            )
+        }
+        standbyIndex = null
+        standbyTrack = null
+        standbyReady = false
+        standbyLoudnessDb = null
+        standbyAuthoritativeDuration = null
+        standbyStreamMeta = null
+        library.recordTrackPlay(nextTrack)
+        saveSession()
+        triggerProactivePreload()
     }
 
     private fun cancelCrossfade() {
@@ -634,6 +719,7 @@ class PlayerController(
         standbyLoudnessDb = null
         standbyAuthoritativeDuration = null
         standbyStreamMeta = null
+        outgoingLoudnessDb = null
         isCrossfading = false
         applyVolume(activeLoudnessDb)
     }

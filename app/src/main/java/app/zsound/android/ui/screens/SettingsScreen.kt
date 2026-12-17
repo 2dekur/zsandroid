@@ -12,10 +12,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -37,12 +48,14 @@ import app.zsound.android.model.AppThemeMode
 import app.zsound.android.model.AudioQuality
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
+import app.zsound.android.ui.viewmodel.UpdateUiState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     prefs: UserPrefs,
+    updateState: UpdateUiState,
     bottomPadding: Dp,
     palette: ZSPalette,
     onThemeChange: (AppThemeMode) -> Unit,
@@ -51,7 +64,9 @@ fun SettingsScreen(
     onNormalizeChange: (Boolean) -> Unit,
     onAutoplayChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
-    onSpeedChange: (Float) -> Unit
+    onSpeedChange: (Float) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onInstallUpdate: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -204,6 +219,71 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "updates_section") {
+            SettingsCard(title = "MISES À JOUR (SANS PC)", palette = palette) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (updateState.updateAvailable) {
+                                "Mise à jour v${updateState.latestVersion ?: ""} disponible"
+                            } else {
+                                "Mises à jour automatiques"
+                            },
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = updateState.statusText,
+                            color = if (updateState.updateAvailable) palette.accentLight else palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    IconButton(onClick = onCheckUpdates, enabled = !updateState.isChecking) {
+                        if (updateState.isChecking) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.accentLight, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Vérifier", tint = palette.accentLight)
+                        }
+                    }
+                }
+                if (updateState.isDownloading) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { updateState.downloadProgress },
+                        modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                        color = palette.accent,
+                        trackColor = palette.cardFillStrong
+                    )
+                }
+                if (updateState.updateAvailable && !updateState.apkUrl.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onInstallUpdate,
+                        enabled = !updateState.isDownloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (updateState.isDownloading) {
+                                "Téléchargement ${(updateState.downloadProgress * 100).toInt()} %"
+                            } else {
+                                "Télécharger et installer v${updateState.latestVersion ?: ""}"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "about_section") {
             SettingsCard(title = "À PROPOS", palette = palette) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -217,7 +297,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Lecteur audio haute qualité · Paroles synchronisées",
+                            text = "Audio & Paroles ZS",
                             color = palette.textMuted,
                             fontSize = 12.5.sp
                         )

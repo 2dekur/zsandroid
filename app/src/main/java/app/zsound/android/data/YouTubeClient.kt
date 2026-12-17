@@ -562,15 +562,6 @@ object YouTubeClient {
     }
 
     suspend fun resolveAudio(videoId: String): ResolvedStream {
-        postPlayer(
-            clientName = "IOS_PRODUCER",
-            clientId = "92",
-            clientVersion = "0.147.945",
-            userAgent = PRODUCER_USER_AGENT,
-            deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
-            videoId = videoId
-        )?.let { parseStream(it, PRODUCER_USER_AGENT) }?.let { return it }
-
         val vrUa = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         postPlayer(
             clientName = "ANDROID_VR",
@@ -580,6 +571,15 @@ object YouTubeClient {
             deviceExtra = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32),
             videoId = videoId
         )?.let { parseStream(it, vrUa) }?.let { return it }
+
+        postPlayer(
+            clientName = "IOS_PRODUCER",
+            clientId = "92",
+            clientVersion = "0.147.945",
+            userAgent = PRODUCER_USER_AGENT,
+            deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
+            videoId = videoId
+        )?.let { parseStream(it, PRODUCER_USER_AGENT) }?.let { return it }
 
         throw IllegalStateException("Flux audio temporairement indisponible")
     }
@@ -594,15 +594,28 @@ object YouTubeClient {
             val raw = adaptive.optJSONObject(i) ?: continue
             val url = raw.optString("url")
             val mime = raw.optString("mimeType")
-            if (url.isEmpty() || !mime.startsWith("audio/mp4")) continue
+            val isMp4 = mime.startsWith("audio/mp4")
+            val isWebm = mime.startsWith("audio/webm")
+            if (url.isEmpty() || (!isMp4 && !isWebm)) continue
             val itag = raw.optInt("itag")
+            val codecLabel = when {
+                isWebm || itag in setOf(249, 250, 251, 774) -> "Opus"
+                else -> "AAC"
+            }
             val br = raw.optInt("averageBitrate").takeIf { it > 0 } ?: raw.optInt("bitrate")
-            val kbps = (br / 1000.0).toInt().takeIf { it > 0 } ?: if (itag == 139) 48 else if (itag == 141) 256 else 128
-            val sr = raw.optString("audioSampleRate").toIntOrNull() ?: raw.optInt("audioSampleRate", 44100)
+            val kbps = (br / 1000.0).toInt().takeIf { it > 0 }
+                ?: when (itag) {
+                    139, 249 -> 48
+                    141, 774 -> 256
+                    251 -> 160
+                    else -> 128
+                }
+            val sr = raw.optString("audioSampleRate").toIntOrNull()
+                ?: raw.optInt("audioSampleRate", if (codecLabel == "Opus") 48000 else 44100)
             val len = raw.optString("contentLength").toLongOrNull() ?: raw.optLong("contentLength", 0L)
             val durMs = raw.optString("approxDurationMs").toDoubleOrNull() ?: raw.optDouble("approxDurationMs", 0.0)
             val durSecs = if (durMs > 1000.0) durMs / 1000.0 else null
-            formats.add(AudioFormat(itag, url, "AAC", kbps, sr, len, false, ua, durSecs))
+            formats.add(AudioFormat(itag, url, codecLabel, kbps, sr, len, false, ua, durSecs))
         }
         val videoDetailsLen = json.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toDoubleOrNull()
         val fmtDur = formats.firstNotNullOfOrNull { it.durationSeconds?.takeIf { d -> d > 1.0 } }
@@ -629,9 +642,16 @@ object YouTubeClient {
             else -> quality
         }
         val picked = when (effective) {
-            AudioQuality.LOW -> formats.firstOrNull { it.itag == 139 } ?: formats.minByOrNull { it.kbps }
-            AudioQuality.NORMAL -> formats.firstOrNull { it.itag == 140 } ?: formats.maxByOrNull { it.kbps }
-            AudioQuality.ZS, AudioQuality.AUTO -> formats.firstOrNull { it.itag == 141 } ?: formats.maxByOrNull { it.kbps }
+            AudioQuality.LOW -> formats.firstOrNull { it.itag == 249 }
+                ?: formats.firstOrNull { it.itag == 139 }
+                ?: formats.minByOrNull { it.kbps }
+            AudioQuality.NORMAL -> formats.firstOrNull { it.itag == 140 }
+                ?: formats.firstOrNull { it.itag == 251 }
+                ?: formats.maxByOrNull { it.kbps }
+            AudioQuality.ZS, AudioQuality.AUTO -> formats.firstOrNull { it.itag == 774 }
+                ?: formats.firstOrNull { it.itag == 141 }
+                ?: formats.firstOrNull { it.itag == 251 }
+                ?: formats.maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
         } ?: formats.first()
         return picked to effective
     }

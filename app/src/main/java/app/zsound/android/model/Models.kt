@@ -315,10 +315,10 @@ data class LyricsResult(val synced: List<LyricLine>?, val plain: String?)
 
 @Serializable
 enum class AudioQuality(val title: String, val shortLabel: String, val spec: String) {
-    AUTO("Automatique", "Auto", "S'adapte au réseau (Wi-Fi / cellulaire)"),
-    LOW("Économie", "Éco", "AAC ~48 kbps · Données réduites"),
-    NORMAL("Normale", "Normale", "AAC 128 kbps · Équilibré"),
-    ZS("ZS Quality", "ZS Quality", "AAC max 128–256 kbps · Meilleur flux")
+    AUTO("Automatique", "Auto", "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"),
+    LOW("Économie", "Éco", "~22 Mo/h · Opus/AAC ~48 kbps (données réduites)"),
+    NORMAL("Normale", "Normale", "~58 Mo/h · AAC 128 kbps (équilibré)"),
+    ZS("ZS Quality", "ZS Quality", "~65–115 Mo/h · Opus 48 kHz / AAC max (meilleur flux)")
 }
 
 data class AudioFormat(

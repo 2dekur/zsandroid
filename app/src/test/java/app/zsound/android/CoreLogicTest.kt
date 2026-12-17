@@ -1,11 +1,15 @@
 package app.zsound.android
 
+import app.zsound.android.data.AppUpdater
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.ArtistParser
+import app.zsound.android.model.AudioFormat
+import app.zsound.android.model.AudioQuality
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.RecommendationState
+import app.zsound.android.model.ResolvedStream
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSEditorial
 import org.json.JSONObject
@@ -233,5 +237,36 @@ class CoreLogicTest {
         assertNotNull(t)
         assertEquals("KARDO, 3robi", t?.artist)
         assertEquals(185, t?.seconds)
+    }
+
+    @Test
+    fun pickFormatPrefersOpus48kHzForZsQuality() {
+        val stream = ResolvedStream(
+            formats = listOf(
+                AudioFormat(139, "https://example.com/139", "AAC", 48, 22050, 0L, false),
+                AudioFormat(140, "https://example.com/140", "AAC", 128, 44100, 0L, false),
+                AudioFormat(249, "https://example.com/249", "Opus", 48, 48000, 0L, false),
+                AudioFormat(251, "https://example.com/251", "Opus", 132, 48000, 0L, false)
+            ),
+            loudnessDb = -2.0,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L,
+            durationSeconds = 180.0
+        )
+
+        val zsPicked = YouTubeClient.pickFormat(stream, AudioQuality.ZS, isCellular = false)
+        assertEquals(251, zsPicked?.first?.itag)
+        assertEquals(AudioQuality.ZS, zsPicked?.second)
+
+        val lowPicked = YouTubeClient.pickFormat(stream, AudioQuality.LOW, isCellular = true)
+        assertEquals(249, lowPicked?.first?.itag)
+        assertEquals(AudioQuality.LOW, lowPicked?.second)
+    }
+
+    @Test
+    fun appUpdaterSemverComparisonWorks() {
+        assertTrue(AppUpdater.isNewerVersion("v0.0.4", "0.0.3"))
+        assertTrue(AppUpdater.isNewerVersion("0.1.0", "0.0.9"))
+        assertFalse(AppUpdater.isNewerVersion("0.0.3", "0.0.3"))
+        assertFalse(AppUpdater.isNewerVersion("0.0.2", "0.0.3"))
     }
 }

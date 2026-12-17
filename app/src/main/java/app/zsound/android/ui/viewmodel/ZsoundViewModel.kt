@@ -1,9 +1,12 @@
 package app.zsound.android.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.zsound.android.BuildConfig
 import app.zsound.android.ZsoundApplication
+import app.zsound.android.data.AppUpdater
 import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.LyricsClient
 import app.zsound.android.data.RecommendationEngine
@@ -107,6 +110,16 @@ data class ArtistPickerState(
     val isLoading: Boolean = false
 )
 
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val updateAvailable: Boolean = false,
+    val latestVersion: String? = null,
+    val apkUrl: String? = null,
+    val statusText: String = "Appuie sur actualiser pour vérifier",
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f
+)
+
 class ZsoundViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZsoundApplication
     val repo = app.libraryRepository
@@ -153,6 +166,9 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     private val _lyricsLoading = MutableStateFlow(false)
     val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
 
+    private val _updateState = MutableStateFlow(UpdateUiState())
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
     private var suggestionJob: kotlinx.coroutines.Job? = null
     private var lastLoadedLyricsTrackId: String? = null
     private var lastLoadedRecsArtistKey: String? = null
@@ -160,6 +176,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch { loadHome(forceRefresh = false) }
         viewModelScope.launch { loadMoodsIfNeeded() }
+        viewModelScope.launch { checkForUpdates() }
         viewModelScope.launch {
             player.state.collect { st ->
                 val cur = st.current
@@ -549,5 +566,56 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         player.setPlaybackSpeed(speed.toDouble())
+    }
+
+    fun checkForUpdates() {
+        if (_updateState.value.isChecking) return
+        _updateState.update { it.copy(isChecking = true, statusText = "Vérification…") }
+        viewModelScope.launch {
+            val res = runCatching { AppUpdater.fetchLatestRelease() }
+            res.onSuccess { rel ->
+                val newer = rel.version.isNotEmpty() && AppUpdater.isNewerVersion(rel.version, BuildConfig.VERSION_NAME)
+                _updateState.update {
+                    it.copy(
+                        isChecking = false,
+                        updateAvailable = newer,
+                        latestVersion = rel.version,
+                        apkUrl = rel.apkUrl,
+                        statusText = if (newer) {
+                            "Nouvelle version v${rel.version} prête à installer (Sans PC)"
+                        } else {
+                            "À jour · v${BuildConfig.VERSION_NAME}"
+                        }
+                    )
+                }
+            }.onFailure {
+                _updateState.update {
+                    it.copy(isChecking = false, statusText = "Impossible de vérifier (hors ligne ?)")
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context) {
+        val url = _updateState.value.apkUrl ?: return
+        if (_updateState.value.isDownloading) return
+        _updateState.update { it.copy(isDownloading = true, downloadProgress = 0f, statusText = "Téléchargement de la mise à jour…") }
+        viewModelScope.launch {
+            val res = runCatching {
+                val apkFile = AppUpdater.downloadApk(context, url) { p ->
+                    _updateState.update { it.copy(downloadProgress = p) }
+                }
+                val intent = AppUpdater.buildInstallIntent(context, apkFile)
+                context.startActivity(intent)
+            }
+            res.onSuccess {
+                _updateState.update { it.copy(isDownloading = false, statusText = "Installeur Android ouvert") }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isDownloading = false, statusText = err.message ?: "Échec du téléchargement")
+                }
+                player.showToast("Erreur mise à jour : ${err.message ?: "échec"}")
+            }
+        }
     }
 }

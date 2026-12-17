@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +52,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +92,7 @@ fun FullPlayerScreen(
     likedIds: Set<String>,
     lyrics: LyricsResult?,
     lyricsLoading: Boolean,
+    playbackSpeed: Float,
     palette: ZSPalette,
     onClose: () -> Unit,
     onArtistsClick: (Track) -> Unit,
@@ -99,6 +103,7 @@ fun FullPlayerScreen(
     onSeek: (Double) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoreTrack: (Track) -> Unit
 ) {
@@ -106,6 +111,7 @@ fun FullPlayerScreen(
     val haptic = LocalHapticFeedback.current
     var surfaceTab by remember { mutableStateOf(PlayerSurfaceTab.ARTWORK) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
 
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
@@ -396,13 +402,74 @@ fun FullPlayerScreen(
                         tint = if (surfaceTab == PlayerSurfaceTab.LYRICS) palette.accentLight else palette.textMuted
                     )
                 }
-                Text(
-                    text = state.streamMeta?.summaryLine ?: "Haute qualité",
-                    color = palette.textMuted,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.streamMeta?.summaryLine ?: "Haute qualité",
+                        color = palette.textMuted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box {
+                        val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
+                        val label = if (!isCustomSpeed) "1×" else "${String.format("%.2g", playbackSpeed)}×"
+                        Text(
+                            text = label,
+                            color = if (isCustomSpeed) Color.White else palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isCustomSpeed) palette.accent else palette.cardFill)
+                                .clickable { showSpeedMenu = true }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                        DropdownMenu(
+                            expanded = showSpeedMenu,
+                            onDismissRequest = { showSpeedMenu = false },
+                            containerColor = palette.surface
+                        ) {
+                            listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
+                                val active = kotlin.math.abs(playbackSpeed - spd) < 0.01f
+                                val itemLabel = if (kotlin.math.abs(spd - 1.0f) < 0.01f) {
+                                    "1× (Normal)"
+                                } else {
+                                    "${String.format("%.2g", spd)}×"
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = itemLabel,
+                                            color = if (active) palette.accentLight else palette.textPrimary,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (active) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = palette.accentLight,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        showSpeedMenu = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectSpeed(spd)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 IconButton(onClick = { showQueueSheet = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
