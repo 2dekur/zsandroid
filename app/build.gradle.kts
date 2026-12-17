@@ -13,8 +13,8 @@ android {
         applicationId = "app.zsound.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("ZS_VERSION_CODE")?.toIntOrNull()) ?: 1
-        versionName = System.getenv("ZS_VERSION_NAME") ?: "0.0.1"
+        versionCode = (System.getenv("ZS_VERSION_CODE")?.toIntOrNull()) ?: 2
+        versionName = System.getenv("ZS_VERSION_NAME") ?: "0.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -88,4 +88,5 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

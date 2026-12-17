@@ -1,14 +1,17 @@
 package app.zsound.android
 
 import app.zsound.android.data.RecommendationEngine
+import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.RecommendationState
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSEditorial
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +108,130 @@ class CoreLogicTest {
             val curArtist = RecommendationEngine.primaryArtist(mix[i])
             assertTrue("Adjacent tracks shared artist: $prevArtist", prevArtist != curArtist)
         }
+    }
+
+    @Test
+    fun parseSearchJsonHandlesNestedSongsOnlyResponse() {
+        val raw = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "contents": [{
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": { "videoId": "vid123" },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Mélo Décalé" }] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                      { "text": "Tiakola", "navigationEndpoint": { "browseEndpoint": { "browseId": "UC123", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } } },
+                                      { "text": " • " },
+                                      { "text": "BDLM Vol. 1", "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_1", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" } } } } },
+                                      { "text": " • 2:36" }
+                                    ] } } }
+                                  ]
+                                }
+                              }]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val tracks = YouTubeClient.parseSearchJson(JSONObject(raw))
+        assertEquals(1, tracks.size)
+        assertEquals("vid123", tracks[0].id)
+        assertEquals("Mélo Décalé", tracks[0].title)
+        assertEquals("Tiakola", tracks[0].artist)
+        assertEquals("UC123", tracks[0].artistId)
+        assertEquals("BDLM Vol. 1", tracks[0].album)
+        assertEquals(156, tracks[0].seconds)
+    }
+
+    @Test
+    fun parseSearchAllJsonReadsCardAndItemSectionRenderers() {
+        val raw = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "musicCardShelfRenderer": {
+                                "title": { "runs": [{ "text": "Tiakola", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCTIAK" } } }] },
+                                "subtitle": { "runs": [{ "text": "Artiste" }] }
+                              }
+                            },
+                            {
+                              "itemSectionRenderer": {
+                                "contents": [
+                                  {
+                                    "musicResponsiveListItemRenderer": {
+                                      "navigationEndpoint": { "browseEndpoint": { "browseId": "UCTIAK", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } },
+                                      "flexColumns": [
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Tiakola" }] } } },
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste" }] } } }
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "musicResponsiveListItemRenderer": {
+                                      "navigationEndpoint": { "browseEndpoint": { "browseId": "MPRE_ALB", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" } } } },
+                                      "flexColumns": [
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Mélo" }] } } },
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Album • Tiakola" }] } } }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val res = YouTubeClient.parseSearchAllJson(JSONObject(raw))
+        assertNotNull(res.top)
+        assertEquals("UCTIAK", res.top?.id)
+        assertEquals(CollectionKind.ARTIST, res.top?.kind)
+        assertEquals(1, res.artists.size)
+        assertEquals("Tiakola", res.artists[0].title)
+        assertEquals(1, res.albums.size)
+        assertEquals("Mélo", res.albums[0].title)
+    }
+
+    @Test
+    fun parseListItemFallsBackToUnlinkedArtistName() {
+        val raw = """
+            {
+              "playlistItemData": { "videoId": "vidUnlinked" },
+              "flexColumns": [
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Mode" }] } } },
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "KARDO, 3robi • 3:05" }] } } }
+              ]
+            }
+        """.trimIndent()
+        val t = YouTubeClient.parseListItem(JSONObject(raw))
+        assertNotNull(t)
+        assertEquals("KARDO, 3robi", t?.artist)
+        assertEquals(185, t?.seconds)
     }
 }

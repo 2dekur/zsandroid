@@ -146,9 +146,15 @@ fun SearchScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(20.dp)
+                        contentDescription = "Rechercher",
+                        tint = if (searchState.query.isNotBlank()) palette.accentLight else palette.textMuted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(enabled = searchState.query.isNotBlank()) {
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                                onSubmit(null)
+                            }
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Box(modifier = Modifier.weight(1f)) {
@@ -451,14 +457,30 @@ fun SearchScreen(
                             }
                             else -> {
                                 val res = searchState.results
-                                LazyColumn(
+                                val topItem = res.top ?: res.artists.firstOrNull()
+                                val hasAny = topItem != null || res.songs.isNotEmpty() ||
+                                    res.artists.isNotEmpty() || res.albums.isNotEmpty() || res.playlists.isNotEmpty()
+                                if (!hasAny) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(32.dp),
+                                        contentAlignment = Alignment.TopCenter
+                                    ) {
+                                        Text(
+                                            text = "Aucun résultat pour « ${phase.query} »",
+                                            color = palette.textMuted,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                } else LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomPadding),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (searchState.filter == SearchFilter.ALL && res.artists.isNotEmpty()) {
-                                        val topArtist = res.artists.first()
-                                        item(key = "top_artist") {
+                                    if (searchState.filter == SearchFilter.ALL && topItem != null) {
+                                        val isTopArtist = topItem.kind == CollectionKind.ARTIST
+                                        item(key = "top_result") {
                                             Text(
                                                 text = "Meilleur résultat",
                                                 color = palette.textPrimary,
@@ -473,28 +495,36 @@ fun SearchScreen(
                                                     .padding(horizontal = 16.dp)
                                                     .clip(RoundedCornerShape(16.dp))
                                                     .background(palette.cardFill)
-                                                    .clickable { onOpenCollection(topArtist, true) }
+                                                    .clickable { onOpenCollection(topItem, true) }
                                                     .padding(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 AsyncImage(
-                                                    model = sizedThumb(topArtist.thumbnail, 240),
-                                                    contentDescription = topArtist.title,
+                                                    model = sizedThumb(topItem.thumbnail, 240),
+                                                    contentDescription = topItem.zsDisplayTitle,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .size(58.dp)
-                                                        .clip(CircleShape)
+                                                        .clip(if (isTopArtist) CircleShape else RoundedCornerShape(10.dp))
                                                         .background(palette.cardFillStrong)
                                                 )
                                                 Spacer(modifier = Modifier.width(12.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = topArtist.title,
+                                                        text = topItem.zsDisplayTitle,
                                                         color = palette.textPrimary,
                                                         fontSize = 16.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
-                                                    Text("Artiste", color = palette.accentLight, fontSize = 12.5.sp)
+                                                    Text(
+                                                        text = topItem.displaySubtitle,
+                                                        color = palette.accentLight,
+                                                        fontSize = 12.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.textMuted)
                                             }
