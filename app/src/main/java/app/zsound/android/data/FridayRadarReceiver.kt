@@ -39,7 +39,7 @@ class FridayRadarReceiver : BroadcastReceiver() {
         )
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Radar des sorties Zsound")
             .setContentText("Nouvelles sorties du vendredi disponibles chez tes artistes suivis.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

@@ -1079,7 +1079,7 @@ fun MoodDetailScreen(
 }
 
 @Composable
-private fun TopBackBar(
+internal fun TopBackBar(
     title: String,
     palette: ZSPalette,
     onBack: () -> Unit
