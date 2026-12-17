@@ -1,0 +1,109 @@
+package app.zsound.android
+
+import app.zsound.android.data.RecommendationEngine
+import app.zsound.android.model.ArtistParser
+import app.zsound.android.model.CollectionItem
+import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.RecommendationState
+import app.zsound.android.model.Track
+import app.zsound.android.model.ZSEditorial
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreLogicTest {
+
+    @Test
+    fun artistParserSplitsCommonFeatSeparators() {
+        assertEquals(
+            listOf("KARDO", "3robi", "X WAVE"),
+            ArtistParser.splitArtistNames("KARDO, 3robi & X WAVE")
+        )
+        assertEquals(
+            listOf("Tiakola", "SDM"),
+            ArtistParser.splitArtistNames("Tiakola feat. SDM")
+        )
+        assertEquals(
+            listOf("Gazo", "Tiakola"),
+            ArtistParser.splitArtistNames("Gazo x Tiakola")
+        )
+    }
+
+    @Test
+    fun editorialBrandingHarmonizesTitles() {
+        val vibes = CollectionItem(
+            id = "RDCLAK5uy_test1",
+            kind = CollectionKind.PLAYLIST,
+            title = "Bonnes vibes"
+        )
+        val hits = CollectionItem(
+            id = "RDCLAK5uy_test2",
+            kind = CollectionKind.PLAYLIST,
+            title = "100% hits"
+        )
+        assertEquals("ZS Good Vibes", vibes.zsDisplayTitle)
+        assertEquals("ZS Hits", hits.zsDisplayTitle)
+        assertTrue(vibes.isEditorialZS)
+        assertEquals("ZS Automne", ZSEditorial.brandShelfTitle("Brise d'automne"))
+    }
+
+    @Test
+    fun recommendationEngineScoringAndDecay() {
+        val track = Track(id = "t1", title = "Song", artist = "Tiakola")
+        val t0 = 1_700_000_000_000L
+        var state = RecommendationState()
+        state = RecommendationEngine.recordLike(track, liked = true, state = state, nowMs = t0)
+        assertEquals(3.0, RecommendationEngine.effectiveArtistScore("tiakola", state, t0), 0.01)
+
+        state = RecommendationEngine.recordFullListen(track, state = state, nowMs = t0)
+        assertEquals(5.0, RecommendationEngine.effectiveArtistScore("tiakola", state, t0), 0.01)
+
+        state = RecommendationEngine.recordEarlySkip(track, state = state, nowMs = t0)
+        assertEquals(3.0, RecommendationEngine.effectiveArtistScore("tiakola", state, t0), 0.01)
+
+        // Half-life decay after 21 days -> ~1.5
+        val t21 = t0 + (21L * 86_400_000L)
+        assertEquals(1.5, RecommendationEngine.effectiveArtistScore("tiakola", state, t21), 0.05)
+    }
+
+    @Test
+    fun smartMixAvoidsRepeatsAndConsecutiveSameArtist() {
+        val t0 = 1_700_000_000_000L
+        val seed = Track(id = "seed", title = "Seed", artist = "Tiakola")
+        val liked = listOf(Track(id = "lk1", title = "Liked", artist = "SDM"))
+        var state = RecommendationState(recentTrackIds = listOf("recent_skip_me"))
+        state = RecommendationEngine.recordLike(liked.first(), true, state, nowMs = t0)
+
+        val candidates = listOf(
+            Track(id = "recent_skip_me", title = "Recent", artist = "SDM"),
+            Track(id = "a1", title = "A1", artist = "SDM"),
+            Track(id = "a2", title = "A2", artist = "SDM"),
+            Track(id = "a3", title = "A3", artist = "SDM"),
+            Track(id = "b1", title = "B1", artist = "Gazo"),
+            Track(id = "c1", title = "C1", artist = "Ninho"),
+            Track(id = "d1", title = "D1", artist = "Werenoi"),
+            Track(id = "e1", title = "E1", artist = "Hamza"),
+            Track(id = "f1", title = "F1", artist = "Leto")
+        )
+
+        val mix = RecommendationEngine.buildSmartMix(
+            candidates = candidates,
+            seed = seed,
+            state = state,
+            likedTracks = liked,
+            playLog = emptyList(),
+            dislikedIds = emptySet(),
+            limit = 8,
+            nowMs = t0
+        )
+
+        assertTrue(mix.isNotEmpty())
+        assertFalse(mix.any { it.id == "recent_skip_me" })
+        for (i in 1 until mix.size) {
+            val prevArtist = RecommendationEngine.primaryArtist(mix[i - 1])
+            val curArtist = RecommendationEngine.primaryArtist(mix[i])
+            assertTrue("Adjacent tracks shared artist: $prevArtist", prevArtist != curArtist)
+        }
+    }
+}

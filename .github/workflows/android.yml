@@ -1,0 +1,84 @@
+name: Zsound Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="0.0.1"
+          fi
+          CODE="${GITHUB_RUN_NUMBER:-1}"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests & build release APK
+        env:
+          ZS_VERSION_NAME: ${{ steps.ver.outputs.version }}
+          ZS_VERSION_CODE: ${{ steps.ver.outputs.code }}
+        run: gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare Zsound-android.apk
+        shell: bash
+        run: |
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "APK not found!"
+            exit 1
+          fi
+          cp "$APK" Zsound-android.apk
+          ls -lh Zsound-android.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zsound-android-apk
+          path: Zsound-android.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Zsound Android v${{ steps.ver.outputs.version }}
+          body: |
+            ## Zsound Android v${{ steps.ver.outputs.version }}
+
+            - Interface AMOLED noir pur (`#000000`) & thème Zsound Bleu avec barre flottante et mini-lecteur translucides (`RenderEffect` Android 12+ et fallback doux)
+            - Moteur audio Media3 / ExoPlayer avec lecture arrière-plan, contrôles notification / écran verrouillé, vraie durée des titres et crossfade fluide
+            - Mini-lecteur ouvrant uniquement le lecteur plein écran ; sélecteur multi-artistes façon Spotify accessible dans le lecteur plein écran
+            - Focus auto et ouverture clavier au re-clic sur Recherche, cartes éditoriales `Z` sans texte superposé
+            - Moteur de recommandation local persistant (like `+3`, écoute complète `+2`, skip `< 30 s` `-2`, mix 60/40 anti-répétition)
+          files: Zsound-android.apk
+          make_latest: true

@@ -1,0 +1,311 @@
+package app.zsound.android.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.zsound.android.BuildConfig
+import app.zsound.android.data.UserPrefs
+import app.zsound.android.model.AppThemeMode
+import app.zsound.android.model.AudioQuality
+import app.zsound.android.ui.theme.ZSPalette
+import app.zsound.android.ui.theme.ZsoundLogoMark
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    prefs: UserPrefs,
+    bottomPadding: Dp,
+    palette: ZSPalette,
+    onThemeChange: (AppThemeMode) -> Unit,
+    onWifiQualityChange: (AudioQuality) -> Unit,
+    onCellularQualityChange: (AudioQuality) -> Unit,
+    onNormalizeChange: (Boolean) -> Unit,
+    onAutoplayChange: (Boolean) -> Unit,
+    onCrossfadeChange: (Int) -> Unit,
+    onSpeedChange: (Float) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        item(key = "settings_title") {
+            Text(
+                text = "Réglages",
+                color = palette.textPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        item(key = "theme_section") {
+            SettingsCard(title = "APPARENCE", palette = palette) {
+                Text("Thème de l'interface", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val active = prefs.themeMode == mode
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.cardFill)
+                                .border(
+                                    1.dp,
+                                    if (active) palette.accentLight else palette.edge,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onThemeChange(mode) }
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = mode.title,
+                                color = if (active) palette.accentLight else palette.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                color = palette.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "quality_wifi_section") {
+            SettingsCard(title = "QUALITÉ AUDIO · WI-FI", palette = palette) {
+                AudioQuality.entries.forEachIndexed { idx, q ->
+                    QualityRow(
+                        quality = q,
+                        active = prefs.wifiQuality == q,
+                        palette = palette,
+                        onClick = { onWifiQualityChange(q) }
+                    )
+                    if (idx < AudioQuality.entries.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                    }
+                }
+            }
+        }
+
+        item(key = "quality_cell_section") {
+            SettingsCard(title = "QUALITÉ AUDIO · CELLULAIRE", palette = palette) {
+                AudioQuality.entries.forEachIndexed { idx, q ->
+                    QualityRow(
+                        quality = q,
+                        active = prefs.cellularQuality == q,
+                        palette = palette,
+                        onClick = { onCellularQualityChange(q) }
+                    )
+                    if (idx < AudioQuality.entries.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                    }
+                }
+            }
+        }
+
+        item(key = "playback_section") {
+            SettingsCard(title = "LECTURE", palette = palette) {
+                ToggleRow(
+                    title = "Normalisation du son",
+                    subtitle = "Équilibre le volume entre les titres",
+                    checked = prefs.normalizeVolume,
+                    palette = palette,
+                    onCheckedChange = onNormalizeChange
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 8.dp))
+                ToggleRow(
+                    title = "Lecture automatique",
+                    subtitle = "Enchaîne avec des titres similaires à la fin de la file",
+                    checked = prefs.autoplay,
+                    palette = palette,
+                    onCheckedChange = onAutoplayChange
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fondu enchaîné (Crossfade)", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    val cfSec = prefs.crossfadeSeconds.roundToInt()
+                    Text(
+                        text = if (cfSec == 0) "Désactivé" else "$cfSec s",
+                        color = palette.accentLight,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Slider(
+                    value = prefs.crossfadeSeconds.toFloat().coerceIn(0f, 12f),
+                    onValueChange = { onCrossfadeChange(it.roundToInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.cardFillStrong
+                    )
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Vitesse de lecture", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("${String.format("%.2f", prefs.playbackSpeed)}×", color = palette.accentLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0.85f, 1.0f, 1.15f, 1.25f).forEach { sp ->
+                        val active = abs(prefs.playbackSpeed.toFloat() - sp) < 0.02f
+                        Text(
+                            text = "${sp}×",
+                            color = if (active) Color.White else palette.textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) palette.accent else palette.cardFill)
+                                .clickable { onSpeedChange(sp) }
+                                .padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "about_section") {
+            SettingsCard(title = "À PROPOS", palette = palette) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ZsoundLogoMark(size = 38.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Zsound Android v${BuildConfig.VERSION_NAME}",
+                            color = palette.textPrimary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Lecteur audio haute qualité · Paroles synchronisées",
+                            color = palette.textMuted,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityRow(
+    quality: AudioQuality,
+    active: Boolean,
+    palette: ZSPalette,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) palette.accent.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(quality.title, color = if (active) palette.accentLight else palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(quality.spec, color = palette.textMuted, fontSize = 12.sp)
+        }
+        if (active) {
+            Text("Actif", color = palette.accentLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    palette: ZSPalette,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            color = palette.textMuted,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.1.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.edge, RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: ZSPalette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = palette.textMuted, fontSize = 12.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textMuted,
+                uncheckedTrackColor = palette.cardFillStrong
+            )
+        )
+    }
+}

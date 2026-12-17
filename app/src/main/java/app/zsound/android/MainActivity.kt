@@ -1,0 +1,414 @@
+package app.zsound.android
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.PlaySource
+import app.zsound.android.ui.components.ArtistPickerBottomSheet
+import app.zsound.android.ui.components.CreatePlaylistDialog
+import app.zsound.android.ui.components.FloatingGlassTabBar
+import app.zsound.android.ui.components.FloatingMiniPlayer
+import app.zsound.android.ui.components.ToastBanner
+import app.zsound.android.ui.components.TrackActionsBottomSheet
+import app.zsound.android.ui.screens.ArtistDetailScreen
+import app.zsound.android.ui.screens.CollectionDetailScreen
+import app.zsound.android.ui.screens.FullPlayerScreen
+import app.zsound.android.ui.screens.HomeScreen
+import app.zsound.android.ui.screens.LibraryScreen
+import app.zsound.android.ui.screens.LocalTracksDetailScreen
+import app.zsound.android.ui.screens.MixDetailScreen
+import app.zsound.android.ui.screens.MoodDetailScreen
+import app.zsound.android.ui.screens.SearchScreen
+import app.zsound.android.ui.screens.SettingsScreen
+import app.zsound.android.ui.theme.ZSPalette
+import app.zsound.android.ui.viewmodel.NavDestination
+import app.zsound.android.ui.viewmodel.RootTab
+import app.zsound.android.ui.viewmodel.ZsoundViewModel
+
+class MainActivity : ComponentActivity() {
+    private val vm: ZsoundViewModel by viewModels()
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* optional notification controls permission */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        setContent {
+            ZsoundAppRoot(vm = vm)
+        }
+    }
+}
+
+@Composable
+private fun ZsoundAppRoot(vm: ZsoundViewModel) {
+    val prefs by vm.prefsState.collectAsState()
+    val library by vm.libraryState.collectAsState()
+    val playerState by vm.playerState.collectAsState()
+    val selectedTab by vm.selectedTab.collectAsState()
+    val tabStacks by vm.tabStacks.collectAsState()
+    val fullPlayerOpen by vm.fullPlayerOpen.collectAsState()
+    val homeState by vm.homeState.collectAsState()
+    val searchState by vm.searchState.collectAsState()
+    val libraryFilter by vm.libraryFilter.collectAsState()
+    val artistPicker by vm.artistPicker.collectAsState()
+    val trackActionTarget by vm.trackActionTarget.collectAsState()
+    val showPlaylistCreator by vm.showCreatePlaylistModal.collectAsState()
+    val lyrics by vm.lyrics.collectAsState()
+    val lyricsLoading by vm.lyricsLoading.collectAsState()
+
+    val palette = ZSPalette.forMode(prefs.themeMode)
+    val likedIds = library.likes.mapTo(HashSet()) { it.id }
+    val currentDest = tabStacks[selectedTab].orEmpty().lastOrNull()
+
+    BackHandler(enabled = fullPlayerOpen || currentDest != null) {
+        when {
+            fullPlayerOpen -> vm.closeFullPlayer()
+            else -> vm.popDestination()
+        }
+    }
+
+    val bottomClearance = if (playerState.current != null) 156.dp else 94.dp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                if (palette.isAmoled) {
+                    Brush.verticalGradient(listOf(palette.bg, palette.bg))
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF0E1B3D), palette.bg, palette.bg)
+                    )
+                }
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            if (currentDest != null) {
+                when (currentDest) {
+                    is NavDestination.CollectionDetail -> CollectionDetailScreen(
+                        item = currentDest.item,
+                        isSaved = vm.repo.isSaved(currentDest.item.id),
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onToggleSave = { vm.repo.toggleSave(it) },
+                        onPlayTracks = { list, idx, src, shuf ->
+                            vm.player.playList(list, idx, PlaySource(src, CollectionKind.PLAYLIST, currentDest.item.id), shuf)
+                        },
+                        onTrackMore = { vm.openTrackActions(it) }
+                    )
+                    is NavDestination.ArtistDetail -> ArtistDetailScreen(
+                        artistId = currentDest.artistId,
+                        initialName = currentDest.name,
+                        isSaved = vm.repo.isSaved(currentDest.artistId),
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onToggleSave = { vm.repo.toggleSave(it) },
+                        onPlayTracks = { list, idx, src, shuf ->
+                            vm.player.playList(list, idx, PlaySource(src, CollectionKind.ARTIST, currentDest.artistId), shuf)
+                        },
+                        onTrackMore = { vm.openTrackActions(it) },
+                        onOpenCollection = { vm.openCollection(it) }
+                    )
+                    NavDestination.LikedTracksDetail -> LocalTracksDetailScreen(
+                        title = "Titres likés",
+                        subtitle = "${library.likes.size} titre${if (library.likes.size > 1) "s" else ""}",
+                        tracks = library.likes,
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onPlayTracks = { list, idx, src, shuf ->
+                            vm.player.playList(list, idx, PlaySource(src, CollectionKind.LIKED), shuf)
+                        },
+                        onTrackMore = { vm.openTrackActions(it) }
+                    )
+                    is NavDestination.LocalPlaylistDetail -> {
+                        val pl = library.playlists.firstOrNull { it.id == currentDest.playlistId }
+                        LocalTracksDetailScreen(
+                            title = pl?.title ?: "Playlist",
+                            subtitle = "${pl?.tracks?.size ?: 0} titres",
+                            tracks = pl?.tracks.orEmpty(),
+                            likedIds = likedIds,
+                            currentTrackId = playerState.current?.id,
+                            bottomPadding = bottomClearance,
+                            palette = palette,
+                            onBack = { vm.popDestination() },
+                            onPlayTracks = { list, idx, src, shuf ->
+                                vm.player.playList(list, idx, PlaySource(src, CollectionKind.LOCAL, currentDest.playlistId), shuf)
+                            },
+                            onTrackMore = { vm.openTrackActions(it) }
+                        )
+                    }
+                    is NavDestination.MixDetail -> MixDetailScreen(
+                        mix = currentDest.mix,
+                        library = library,
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onPlayTracks = { list, idx, src, shuf ->
+                            vm.player.playList(list, idx, PlaySource(src, CollectionKind.MIX, currentDest.mix.id), shuf)
+                        },
+                        onTrackMore = { vm.openTrackActions(it) }
+                    )
+                    is NavDestination.MoodDetail -> MoodDetailScreen(
+                        mood = currentDest.mood,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onPlayTrack = { track, list, src ->
+                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.MOOD))
+                        },
+                        onOpenCollection = { vm.openCollection(it) }
+                    )
+                }
+            } else {
+                when (selectedTab) {
+                    RootTab.HOME -> HomeScreen(
+                        homeState = homeState,
+                        library = library,
+                        zsMixes = vm.repo.zsMixes(),
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onRefresh = { vm.loadHome(forceRefresh = true) },
+                        onPlayTrack = { track, list, src ->
+                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.SHELF))
+                        },
+                        onOpenCollection = { vm.openCollection(it) },
+                        onOpenMix = { vm.pushDestination(NavDestination.MixDetail(it)) },
+                        onPlayMix = { vm.player.playMix(it.seed, it.title) }
+                    )
+                    RootTab.SEARCH -> SearchScreen(
+                        searchState = searchState,
+                        recentHistory = library.recentSearchItems,
+                        likedIds = likedIds,
+                        currentTrackId = playerState.current?.id,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onQueryChange = { vm.updateSearchQuery(it) },
+                        onFocusChange = { vm.onSearchFocusChanged(it) },
+                        onSubmit = { vm.submitSearch(it) },
+                        onCancel = { vm.cancelSearch() },
+                        onFilterChange = { vm.setSearchFilter(it) },
+                        onRemoveRecent = { vm.repo.removeRecentSearchItem(it) },
+                        onClearRecent = { vm.repo.clearSearches() },
+                        onPlayTrack = { track, list, src, record ->
+                            if (record) vm.repo.recordSearchTrack(track)
+                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.SEARCH))
+                        },
+                        onTrackMore = { vm.openTrackActions(it) },
+                        onOpenCollection = { item, fromSearch -> vm.openCollection(item, fromSearch) },
+                        onOpenMood = { vm.pushDestination(NavDestination.MoodDetail(it)) }
+                    )
+                    RootTab.LIBRARY -> LibraryScreen(
+                        library = library,
+                        filter = libraryFilter,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onFilterChange = { vm.setLibraryFilter(it) },
+                        onCreatePlaylist = { vm.openPlaylistCreator(null) },
+                        onOpenLiked = { vm.pushDestination(NavDestination.LikedTracksDetail) },
+                        onOpenPlaylist = { vm.pushDestination(NavDestination.LocalPlaylistDetail(it.id)) },
+                        onOpenCollection = { vm.openCollection(it) }
+                    )
+                    RootTab.SETTINGS -> SettingsScreen(
+                        prefs = prefs,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onThemeChange = { vm.setThemeMode(it) },
+                        onWifiQualityChange = { vm.setWifiQuality(it) },
+                        onCellularQualityChange = { vm.setCellularQuality(it) },
+                        onNormalizeChange = { vm.setNormalizeVolume(it) },
+                        onAutoplayChange = { vm.setAutoplay(it) },
+                        onCrossfadeChange = { vm.setCrossfade(it) },
+                        onSpeedChange = { vm.setPlaybackSpeed(it) }
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ToastBanner(
+                message = playerState.toastMessage,
+                palette = palette,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            val currentTrack = playerState.current
+            if (currentTrack != null && !fullPlayerOpen) {
+                val dur = playerState.durationSec.coerceAtLeast(currentTrack.seconds.toDouble()).coerceAtLeast(1.0)
+                val progress = (playerState.currentTimeSec / dur).toFloat().coerceIn(0f, 1f)
+                FloatingMiniPlayer(
+                    track = currentTrack,
+                    isPlaying = playerState.isPlaying,
+                    isLoading = playerState.isLoading,
+                    progress = progress,
+                    isLiked = likedIds.contains(currentTrack.id),
+                    palette = palette,
+                    onOpenFullPlayer = { vm.openFullPlayer() },
+                    onToggleLike = { vm.repo.toggleLike(currentTrack) },
+                    onTogglePlayPause = { vm.player.togglePlayPause() }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (!fullPlayerOpen) {
+                FloatingGlassTabBar(
+                    selectedTab = selectedTab,
+                    palette = palette,
+                    onSelectTab = { vm.selectTab(it) }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = fullPlayerOpen && playerState.current != null,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMedium)
+            ) + fadeOut()
+        ) {
+            val track = playerState.current
+            if (track != null) {
+                FullPlayerScreen(
+                    state = playerState,
+                    isLiked = likedIds.contains(track.id),
+                    likedIds = likedIds,
+                    lyrics = lyrics,
+                    lyricsLoading = lyricsLoading,
+                    palette = palette,
+                    onClose = { vm.closeFullPlayer() },
+                    onArtistsClick = { vm.onFullPlayerArtistsTapped(it) },
+                    onToggleLike = { vm.repo.toggleLike(track) },
+                    onTogglePlayPause = { vm.player.togglePlayPause() },
+                    onPrevious = { vm.player.previous() },
+                    onNext = { vm.player.next(manual = true) },
+                    onSeek = { vm.player.seekTo(it) },
+                    onToggleShuffle = { vm.player.toggleShuffle() },
+                    onCycleRepeat = { vm.player.cycleRepeat() },
+                    onSelectQueueIndex = { idx -> vm.player.playAt(idx, autoplay = true) },
+                    onMoreTrack = { vm.openTrackActions(it) }
+                )
+            }
+        }
+
+        val picker = artistPicker
+        if (picker != null) {
+            ArtistPickerBottomSheet(
+                state = picker,
+                palette = palette,
+                isArtistFollowed = { id -> !id.isNullOrBlank() && vm.repo.isSaved(id) },
+                onToggleFollow = { item -> vm.repo.toggleSave(item) },
+                onSelectArtist = { id, name -> vm.openArtist(id, name) },
+                onSelectAlbum = { id, title -> vm.openAlbumFromPlayer(id, title) },
+                onDismiss = { vm.dismissArtistPicker() }
+            )
+        }
+
+        val actionTrack = trackActionTarget
+        if (actionTrack != null) {
+            TrackActionsBottomSheet(
+                track = actionTrack,
+                isLiked = likedIds.contains(actionTrack.id),
+                playlists = library.playlists,
+                palette = palette,
+                onToggleLike = { vm.repo.toggleLike(actionTrack) },
+                onPlayNext = { vm.player.playNext(actionTrack) },
+                onAddToQueue = { vm.player.addToQueue(actionTrack) },
+                onStartMix = { vm.player.playMix(actionTrack, "Mix • ${actionTrack.title}") },
+                onAddToPlaylist = { pl -> vm.addTrackToPlaylist(actionTrack, pl) },
+                onCreatePlaylist = { vm.openPlaylistCreator(actionTrack) },
+                onOpenAlbum = { albumId, albumTitle ->
+                    vm.openAlbumFromPlayer(albumId, albumTitle)
+                },
+                onDismiss = { vm.dismissTrackActions() }
+            )
+        }
+
+        if (showPlaylistCreator) {
+            CreatePlaylistDialog(
+                palette = palette,
+                onConfirm = { title -> vm.createPlaylist(title) },
+                onDismiss = { vm.dismissPlaylistCreator() }
+            )
+        }
+    }
+}

@@ -1,0 +1,319 @@
+package app.zsound.android.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import app.zsound.android.model.AppThemeMode
+import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.CollectionItem
+import app.zsound.android.model.LocalPlaylist
+import app.zsound.android.model.PlayRecord
+import app.zsound.android.model.PlaySource
+import app.zsound.android.model.RecentSearchItem
+import app.zsound.android.model.RecommendationState
+import app.zsound.android.model.RepeatMode
+import app.zsound.android.model.Shelf
+import app.zsound.android.model.Track
+import app.zsound.android.model.ZSMix
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+
+private val Context.dataStore by preferencesDataStore(name = "zsound_prefs_v1")
+
+@Serializable
+data class LibraryPayload(
+    val schemaVersion: Int = 1,
+    val likes: List<Track> = emptyList(),
+    val recents: List<Track> = emptyList(),
+    val recentCols: List<CollectionItem> = emptyList(),
+    val playlists: List<LocalPlaylist> = emptyList(),
+    val saved: List<CollectionItem> = emptyList(),
+    val recentSearchItems: List<RecentSearchItem> = emptyList(),
+    val playLog: List<PlayRecord> = emptyList(),
+    val dislikedTrackIds: List<String> = emptyList(),
+    val cachedHomeShelves: List<Shelf> = emptyList(),
+    val cachedHomeAtMs: Long = 0L,
+    val recommendationState: RecommendationState = RecommendationState()
+)
+
+@Serializable
+data class SavedSession(
+    val queue: List<Track> = emptyList(),
+    val index: Int = 0,
+    val positionMs: Long = 0L,
+    val source: PlaySource? = null
+)
+
+data class UserPrefs(
+    val themeMode: AppThemeMode = AppThemeMode.AMOLED,
+    val wifiQuality: AudioQuality = AudioQuality.ZS,
+    val cellularQuality: AudioQuality = AudioQuality.AUTO,
+    val normalizeVolume: Boolean = true,
+    val autoplay: Boolean = true,
+    val crossfadeSeconds: Double = 0.0,
+    val playbackSpeed: Double = 1.0,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val shuffle: Boolean = false
+)
+
+class LibraryRepository(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val primaryFile = File(context.filesDir, "library.json")
+    private val backupFile = File(context.filesDir, "library.backup.json")
+    private val sessionFile = File(context.filesDir, "session.json")
+
+    private val _library = MutableStateFlow(readLibrarySync())
+    val library: StateFlow<LibraryPayload> = _library.asStateFlow()
+
+    private val _prefs = MutableStateFlow(UserPrefs())
+    val prefs: StateFlow<UserPrefs> = _prefs.asStateFlow()
+
+    private object Keys {
+        val THEME = stringPreferencesKey("zs.theme")
+        val WIFI_QUALITY = stringPreferencesKey("zs.wifiQuality")
+        val CELL_QUALITY = stringPreferencesKey("zs.cellularQuality")
+        val NORMALIZE = booleanPreferencesKey("zs.normalizeVolume")
+        val AUTOPLAY = booleanPreferencesKey("zs.autoplay")
+        val CROSSFADE = doublePreferencesKey("zs.crossfade")
+        val SPEED = doublePreferencesKey("zs.speed")
+        val REPEAT = stringPreferencesKey("zs.repeat")
+        val SHUFFLE = booleanPreferencesKey("zs.shuffle")
+    }
+
+    init {
+        scope.launch {
+            val map = context.dataStore.data.first()
+            _prefs.value = UserPrefs(
+                themeMode = map[Keys.THEME]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() } ?: AppThemeMode.AMOLED,
+                wifiQuality = map[Keys.WIFI_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: AudioQuality.ZS,
+                cellularQuality = map[Keys.CELL_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: AudioQuality.AUTO,
+                normalizeVolume = map[Keys.NORMALIZE] ?: true,
+                autoplay = map[Keys.AUTOPLAY] ?: true,
+                crossfadeSeconds = map[Keys.CROSSFADE] ?: 0.0,
+                playbackSpeed = map[Keys.SPEED] ?: 1.0,
+                repeatMode = map[Keys.REPEAT]?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.OFF,
+                shuffle = map[Keys.SHUFFLE] ?: false
+            )
+        }
+    }
+
+    private fun readLibrarySync(): LibraryPayload {
+        for (file in listOf(primaryFile, backupFile)) {
+            if (file.exists() && file.length() > 2) {
+                val parsed = runCatching { json.decodeFromString<LibraryPayload>(file.readText()) }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+        return LibraryPayload()
+    }
+
+    private fun mutateLibrary(transform: (LibraryPayload) -> LibraryPayload) {
+        _library.update { cur ->
+            val next = transform(cur)
+            scope.launch { persistLibrary(next) }
+            next
+        }
+    }
+
+    private fun persistLibrary(payload: LibraryPayload) {
+        runCatching {
+            val encoded = json.encodeToString(payload)
+            val tmp = File(context.filesDir, "library.json.tmp")
+            tmp.writeText(encoded)
+            tmp.renameTo(primaryFile)
+            backupFile.writeText(encoded)
+        }
+    }
+
+    fun updatePrefs(transform: (UserPrefs) -> UserPrefs) {
+        _prefs.update { cur ->
+            val next = transform(cur)
+            scope.launch {
+                context.dataStore.edit { p ->
+                    p[Keys.THEME] = next.themeMode.name
+                    p[Keys.WIFI_QUALITY] = next.wifiQuality.name
+                    p[Keys.CELL_QUALITY] = next.cellularQuality.name
+                    p[Keys.NORMALIZE] = next.normalizeVolume
+                    p[Keys.AUTOPLAY] = next.autoplay
+                    p[Keys.CROSSFADE] = next.crossfadeSeconds
+                    p[Keys.SPEED] = next.playbackSpeed
+                    p[Keys.REPEAT] = next.repeatMode.name
+                    p[Keys.SHUFFLE] = next.shuffle
+                }
+            }
+            next
+        }
+    }
+
+    fun isLiked(trackId: String): Boolean = _library.value.likes.any { it.id == trackId }
+
+    fun toggleLike(track: Track): Boolean {
+        val nowLiked = !isLiked(track.id)
+        mutateLibrary { cur ->
+            val nextLikes = if (nowLiked) {
+                listOf(track) + cur.likes.filter { it.id != track.id }
+            } else {
+                cur.likes.filter { it.id != track.id }
+            }
+            val nextRec = RecommendationEngine.recordLike(track, nowLiked, cur.recommendationState)
+            cur.copy(likes = nextLikes, recommendationState = nextRec)
+        }
+        return nowLiked
+    }
+
+    fun isSaved(id: String): Boolean = _library.value.saved.any { it.id == id }
+
+    fun toggleSave(item: CollectionItem): Boolean {
+        val nowSaved = !isSaved(item.id)
+        mutateLibrary { cur ->
+            val nextSaved = if (nowSaved) {
+                listOf(item) + cur.saved.filter { it.id != item.id }
+            } else {
+                cur.saved.filter { it.id != item.id }
+            }
+            cur.copy(saved = nextSaved)
+        }
+        return nowSaved
+    }
+
+    fun recordTrackPlay(track: Track) {
+        mutateLibrary { cur ->
+            val nextRecents = (listOf(track) + cur.recents.filter { it.id != track.id }).take(120)
+            cur.copy(recents = nextRecents)
+        }
+    }
+
+    fun recordListen(track: Track, seconds: Int) {
+        if (seconds < 1) return
+        mutateLibrary { cur ->
+            val rec = PlayRecord(track = track, secs = seconds)
+            val nextLog = (cur.playLog + rec).takeLast(2000)
+            val isFull = seconds >= 30 || (track.seconds > 0 && seconds >= track.seconds * 0.6)
+            val nextRec = if (isFull) {
+                RecommendationEngine.recordFullListen(track, cur.recommendationState)
+            } else {
+                cur.recommendationState
+            }
+            cur.copy(playLog = nextLog, recommendationState = nextRec)
+        }
+    }
+
+    fun recordEarlySkip(track: Track) {
+        mutateLibrary { cur ->
+            val nextRec = RecommendationEngine.recordEarlySkip(track, cur.recommendationState)
+            cur.copy(recommendationState = nextRec)
+        }
+    }
+
+    fun addSearchQuery(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val item = RecentSearchItem.forQuery(q)
+        mutateLibrary { cur ->
+            val next = (listOf(item) + cur.recentSearchItems.filter { it.id != item.id }).take(20)
+            cur.copy(recentSearchItems = next)
+        }
+    }
+
+    fun recordSearchTrack(track: Track) {
+        val item = RecentSearchItem.forTrack(track)
+        mutateLibrary { cur ->
+            val next = (listOf(item) + cur.recentSearchItems.filter { it.id != item.id }).take(20)
+            cur.copy(recentSearchItems = next)
+        }
+    }
+
+    fun recordSearchCollection(col: CollectionItem) {
+        val item = RecentSearchItem.forCollection(col)
+        mutateLibrary { cur ->
+            val next = (listOf(item) + cur.recentSearchItems.filter { it.id != item.id }).take(20)
+            cur.copy(recentSearchItems = next)
+        }
+    }
+
+    fun removeRecentSearchItem(id: String) {
+        mutateLibrary { cur ->
+            cur.copy(recentSearchItems = cur.recentSearchItems.filter { it.id != id })
+        }
+    }
+
+    fun clearSearches() {
+        mutateLibrary { it.copy(recentSearchItems = emptyList()) }
+    }
+
+    fun createPlaylist(title: String, initialTrack: Track? = null): LocalPlaylist {
+        val clean = title.trim().ifEmpty { "Ma playlist n° ${_library.value.playlists.size + 1}" }
+        val pl = LocalPlaylist(
+            id = "zs-${UUID.randomUUID().toString().take(8)}",
+            title = clean,
+            tracks = initialTrack?.let { listOf(it) } ?: emptyList()
+        )
+        mutateLibrary { cur -> cur.copy(playlists = listOf(pl) + cur.playlists) }
+        return pl
+    }
+
+    fun addTrackToPlaylist(track: Track, playlistId: String): Boolean {
+        var added = false
+        mutateLibrary { cur ->
+            val next = cur.playlists.map { pl ->
+                if (pl.id == playlistId && pl.tracks.none { it.id == track.id }) {
+                    added = true
+                    pl.copy(tracks = pl.tracks + track)
+                } else pl
+            }
+            cur.copy(playlists = next)
+        }
+        return added
+    }
+
+    fun saveHomeCache(shelves: List<Shelf>) {
+        if (shelves.isEmpty()) return
+        mutateLibrary { it.copy(cachedHomeShelves = shelves, cachedHomeAtMs = System.currentTimeMillis()) }
+    }
+
+    fun zsMixes(): List<ZSMix> {
+        val cur = _library.value
+        val pool = (cur.likes + cur.recents).distinctBy { RecommendationEngine.primaryArtist(it) }
+        val palette = listOf("2A5BF0", "1C3FB8", "4A63E0", "2D3F8F", "3B4FC9", "1F5FB0")
+        return pool.take(6).mapIndexed { idx, seed ->
+            val name = RecommendationEngine.primaryArtistDisplay(seed).ifEmpty { seed.title }
+            ZSMix(
+                id = "zs-mix-${idx + 1}",
+                index = idx + 1,
+                title = "ZS Mix ${idx + 1}",
+                subtitle = "Avec $name et plus",
+                thumbnail = seed.thumbnail,
+                seed = seed,
+                accentHex = palette[idx % palette.size]
+            )
+        }
+    }
+
+    fun saveSession(session: SavedSession) {
+        scope.launch {
+            runCatching { sessionFile.writeText(json.encodeToString(session)) }
+        }
+    }
+
+    fun loadSession(): SavedSession? {
+        if (!sessionFile.exists()) return null
+        return runCatching { json.decodeFromString<SavedSession>(sessionFile.readText()) }.getOrNull()
+    }
+}

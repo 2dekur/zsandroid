@@ -1,0 +1,553 @@
+package app.zsound.android.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.zsound.android.ZsoundApplication
+import app.zsound.android.data.LibraryPayload
+import app.zsound.android.data.LyricsClient
+import app.zsound.android.data.RecommendationEngine
+import app.zsound.android.data.UserPrefs
+import app.zsound.android.data.YouTubeClient
+import app.zsound.android.model.AppThemeMode
+import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.CollectionItem
+import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.LocalPlaylist
+import app.zsound.android.model.LyricsResult
+import app.zsound.android.model.MoodGroup
+import app.zsound.android.model.MoodItem
+import app.zsound.android.model.SearchResults
+import app.zsound.android.model.Shelf
+import app.zsound.android.model.Track
+import app.zsound.android.model.TrackArtist
+import app.zsound.android.model.ZSMix
+import app.zsound.android.player.PlayerController
+import app.zsound.android.player.PlayerUiState
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class RootTab(val label: String) {
+    HOME("Accueil"),
+    SEARCH("Recherche"),
+    LIBRARY("Bibliothèque"),
+    SETTINGS("Réglages")
+}
+
+sealed interface NavDestination {
+    data class CollectionDetail(val item: CollectionItem) : NavDestination
+    data class ArtistDetail(val artistId: String, val name: String) : NavDestination
+    data class LocalPlaylistDetail(val playlistId: String) : NavDestination
+    data object LikedTracksDetail : NavDestination
+    data class MoodDetail(val mood: MoodItem) : NavDestination
+    data class MixDetail(val mix: ZSMix) : NavDestination
+}
+
+sealed interface SearchPhase {
+    data object Idle : SearchPhase
+    data object FocusedEmpty : SearchPhase
+    data class Suggesting(val query: String) : SearchPhase
+    data class Results(val query: String) : SearchPhase
+}
+
+enum class SearchFilter(val label: String) {
+    ALL("Tout"),
+    SONGS("Titres"),
+    ARTISTS("Artistes"),
+    ALBUMS("Albums"),
+    PLAYLISTS("Playlists")
+}
+
+enum class LibraryFilter(val label: String) {
+    ALL("Tout"),
+    PLAYLISTS("Playlists"),
+    ALBUMS("Albums"),
+    ARTISTS("Artistes")
+}
+
+data class HomeUiState(
+    val shelves: List<Shelf> = emptyList(),
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val errorMessage: String? = null,
+    val artistRecsTitle: String? = null,
+    val artistRecsTracks: List<Track> = emptyList()
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val phase: SearchPhase = SearchPhase.Idle,
+    val filter: SearchFilter = SearchFilter.ALL,
+    val suggestions: List<String> = emptyList(),
+    val results: SearchResults = SearchResults(null, emptyList(), emptyList(), emptyList(), emptyList()),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val moodGroups: List<MoodGroup> = emptyList(),
+    val focusPulse: Int = 0
+)
+
+data class ArtistSheetRow(
+    val artist: TrackArtist,
+    val browseId: String?,
+    val avatarUrl: String?,
+    val resolvedName: String,
+    val subtitle: String = "Artiste"
+)
+
+data class ArtistPickerState(
+    val track: Track,
+    val rows: List<ArtistSheetRow> = emptyList(),
+    val isLoading: Boolean = false
+)
+
+class ZsoundViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as ZsoundApplication
+    val repo = app.libraryRepository
+    val player: PlayerController = app.playerController
+
+    val libraryState: StateFlow<LibraryPayload> = repo.library
+    val prefsState: StateFlow<UserPrefs> = repo.prefs
+    val playerState: StateFlow<PlayerUiState> = player.state
+
+    private val _selectedTab = MutableStateFlow(RootTab.HOME)
+    val selectedTab: StateFlow<RootTab> = _selectedTab.asStateFlow()
+
+    private val _tabStacks = MutableStateFlow<Map<RootTab, List<NavDestination>>>(
+        RootTab.entries.associateWith { emptyList() }
+    )
+    val tabStacks: StateFlow<Map<RootTab, List<NavDestination>>> = _tabStacks.asStateFlow()
+
+    private val _fullPlayerOpen = MutableStateFlow(false)
+    val fullPlayerOpen: StateFlow<Boolean> = _fullPlayerOpen.asStateFlow()
+
+    private val _trackActionTarget = MutableStateFlow<Track?>(null)
+    val trackActionTarget: StateFlow<Track?> = _trackActionTarget.asStateFlow()
+
+    private val _artistPicker = MutableStateFlow<ArtistPickerState?>(null)
+    val artistPicker: StateFlow<ArtistPickerState?> = _artistPicker.asStateFlow()
+
+    private val _playlistCreatorTrack = MutableStateFlow<Track?>(null)
+    val playlistCreatorTrack: StateFlow<Track?> = _playlistCreatorTrack.asStateFlow()
+
+    private val _showCreatePlaylistModal = MutableStateFlow(false)
+    val showCreatePlaylistModal: StateFlow<Boolean> = _showCreatePlaylistModal.asStateFlow()
+
+    private val _libraryFilter = MutableStateFlow(LibraryFilter.ALL)
+    val libraryFilter: StateFlow<LibraryFilter> = _libraryFilter.asStateFlow()
+
+    private val _homeState = MutableStateFlow(HomeUiState(shelves = repo.library.value.cachedHomeShelves))
+    val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _lyrics = MutableStateFlow<LyricsResult?>(null)
+    val lyrics: StateFlow<LyricsResult?> = _lyrics.asStateFlow()
+    private val _lyricsLoading = MutableStateFlow(false)
+    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
+
+    private var suggestionJob: kotlinx.coroutines.Job? = null
+    private var lastLoadedLyricsTrackId: String? = null
+    private var lastLoadedRecsArtistKey: String? = null
+
+    init {
+        viewModelScope.launch { loadHome(forceRefresh = false) }
+        viewModelScope.launch { loadMoodsIfNeeded() }
+        viewModelScope.launch {
+            player.state.collect { st ->
+                val cur = st.current
+                if (cur != null && cur.id != lastLoadedLyricsTrackId && _fullPlayerOpen.value) {
+                    loadLyricsFor(cur)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.library.collect { lib ->
+                val topArtist = RecommendationEngine.topRecommendedArtists(lib.recommendationState, 1).firstOrNull()
+                    ?: lib.recents.firstOrNull()?.let { RecommendationEngine.primaryArtist(it) }
+                if (!topArtist.isNullOrBlank() && topArtist != lastLoadedRecsArtistKey && _homeState.value.artistRecsTracks.isEmpty()) {
+                    loadBasedOnListens(topArtist)
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: RootTab) {
+        if (_selectedTab.value == tab) {
+            val currentStack = _tabStacks.value[tab].orEmpty()
+            if (currentStack.isNotEmpty()) {
+                _tabStacks.update { it + (tab to emptyList()) }
+            }
+            if (tab == RootTab.SEARCH) {
+                triggerSearchFocus()
+            }
+        } else {
+            _selectedTab.value = tab
+            if (tab == RootTab.HOME && _homeState.value.shelves.isEmpty()) {
+                viewModelScope.launch { loadHome(forceRefresh = false) }
+            }
+            if (tab == RootTab.SEARCH && _searchState.value.moodGroups.isEmpty()) {
+                viewModelScope.launch { loadMoodsIfNeeded() }
+            }
+        }
+    }
+
+    fun triggerSearchFocus() {
+        _searchState.update { state ->
+            val nextPhase = if (state.query.isBlank()) SearchPhase.FocusedEmpty else state.phase
+            state.copy(phase = nextPhase, focusPulse = state.focusPulse + 1)
+        }
+    }
+
+    fun pushDestination(dest: NavDestination) {
+        val tab = _selectedTab.value
+        _tabStacks.update { map ->
+            val list = map[tab].orEmpty()
+            map + (tab to (list + dest))
+        }
+    }
+
+    fun popDestination(): Boolean {
+        val tab = _selectedTab.value
+        val current = _tabStacks.value[tab].orEmpty()
+        if (current.isEmpty()) return false
+        _tabStacks.update { map -> map + (tab to current.dropLast(1)) }
+        return true
+    }
+
+    fun openFullPlayer() {
+        _fullPlayerOpen.value = true
+        player.state.value.current?.let {
+            if (it.id != lastLoadedLyricsTrackId) loadLyricsFor(it)
+        }
+    }
+
+    fun closeFullPlayer() {
+        _fullPlayerOpen.value = false
+    }
+
+    private fun loadLyricsFor(track: Track) {
+        lastLoadedLyricsTrackId = track.id
+        _lyricsLoading.value = true
+        _lyrics.value = null
+        viewModelScope.launch {
+            val res = runCatching { LyricsClient.fetch(track) }.getOrNull()
+            if (player.state.value.current?.id == track.id) {
+                _lyrics.value = res
+                _lyricsLoading.value = false
+            }
+        }
+    }
+
+    fun loadHome(forceRefresh: Boolean = true) {
+        viewModelScope.launch {
+            if (_homeState.value.shelves.isEmpty()) {
+                _homeState.update { it.copy(isLoading = true, errorMessage = null) }
+            } else if (forceRefresh) {
+                _homeState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            }
+            val result = runCatching { YouTubeClient.home() }
+            result.onSuccess { shelves ->
+                if (shelves.isNotEmpty()) {
+                    repo.saveHomeCache(shelves)
+                    _homeState.update {
+                        it.copy(
+                            shelves = shelves,
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = null
+                        )
+                    }
+                } else {
+                    _homeState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = if (it.shelves.isEmpty()) "Aucun contenu chargé." else null
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _homeState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = if (it.shelves.isEmpty()) (err.message ?: "Connexion impossible.") else null
+                    )
+                }
+            }
+            val lib = repo.library.value
+            val seedArtist = RecommendationEngine.topRecommendedArtists(lib.recommendationState, 1).firstOrNull()
+                ?: lib.recents.firstOrNull()?.let { RecommendationEngine.primaryArtist(it) }
+            if (!seedArtist.isNullOrBlank()) {
+                loadBasedOnListens(seedArtist)
+            }
+        }
+    }
+
+    private fun loadBasedOnListens(artistKey: String) {
+        if (artistKey.isBlank()) return
+        lastLoadedRecsArtistKey = artistKey
+        viewModelScope.launch {
+            val res = runCatching { YouTubeClient.searchAll(artistKey) }.getOrNull() ?: return@launch
+            val seedTracks = (res.songs + libTracksForArtist(artistKey)).distinctBy { it.id }
+            val seed = seedTracks.firstOrNull() ?: return@launch
+            val lib = repo.library.value
+            val mixed = YouTubeClient.buildMix(
+                seed = seed,
+                state = lib.recommendationState,
+                likedTracks = lib.likes,
+                playLog = lib.playLog,
+                dislikedIds = lib.dislikedTrackIds.toSet(),
+                limit = 16
+            )
+            val artistDisplay = RecommendationEngine.primaryArtistDisplay(seed).ifBlank { artistKey }
+            _homeState.update {
+                it.copy(
+                    artistRecsTitle = "Parce que tu écoutes $artistDisplay",
+                    artistRecsTracks = mixed.take(12)
+                )
+            }
+        }
+    }
+
+    private fun libTracksForArtist(artistKey: String): List<Track> {
+        val lib = repo.library.value
+        val norm = RecommendationEngine.normalizeKey(artistKey)
+        return (lib.likes + lib.recents).filter {
+            RecommendationEngine.normalizeKey(RecommendationEngine.primaryArtist(it)) == norm
+        }
+    }
+
+    private suspend fun loadMoodsIfNeeded() {
+        if (_searchState.value.moodGroups.isNotEmpty()) return
+        val groups = runCatching { YouTubeClient.moods() }.getOrDefault(emptyList())
+        _searchState.update { it.copy(moodGroups = groups) }
+    }
+
+    fun onSearchFocusChanged(focused: Boolean) {
+        _searchState.update { st ->
+            when {
+                focused && st.query.isBlank() && st.phase == SearchPhase.Idle ->
+                    st.copy(phase = SearchPhase.FocusedEmpty)
+                !focused && st.query.isBlank() ->
+                    st.copy(phase = SearchPhase.Idle)
+                else -> st
+            }
+        }
+    }
+
+    fun updateSearchQuery(newQuery: String) {
+        _searchState.update {
+            it.copy(
+                query = newQuery,
+                errorMessage = null,
+                phase = if (newQuery.isBlank()) SearchPhase.FocusedEmpty else SearchPhase.Suggesting(newQuery)
+            )
+        }
+        suggestionJob?.cancel()
+        if (newQuery.isBlank()) {
+            _searchState.update { it.copy(suggestions = emptyList()) }
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(180)
+            val list = runCatching { YouTubeClient.suggestions(newQuery) }.getOrDefault(emptyList())
+            if (_searchState.value.query == newQuery) {
+                _searchState.update { it.copy(suggestions = list) }
+            }
+        }
+    }
+
+    fun submitSearch(queryOverride: String? = null) {
+        val q = (queryOverride ?: _searchState.value.query).trim()
+        if (q.isEmpty()) return
+        suggestionJob?.cancel()
+        repo.addSearchQuery(q)
+        _searchState.update {
+            it.copy(
+                query = q,
+                phase = SearchPhase.Results(q),
+                isLoading = true,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            val res = runCatching { YouTubeClient.searchAll(q) }
+            res.onSuccess { results ->
+                _searchState.update {
+                    it.copy(results = results, isLoading = false, errorMessage = null)
+                }
+            }.onFailure { err ->
+                _searchState.update {
+                    it.copy(isLoading = false, errorMessage = err.message ?: "Erreur réseau")
+                }
+            }
+        }
+    }
+
+    fun cancelSearch() {
+        suggestionJob?.cancel()
+        _searchState.update {
+            it.copy(
+                query = "",
+                phase = SearchPhase.Idle,
+                suggestions = emptyList(),
+                results = SearchResults(null, emptyList(), emptyList(), emptyList(), emptyList()),
+                isLoading = false,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun setSearchFilter(filter: SearchFilter) {
+        _searchState.update { it.copy(filter = filter) }
+    }
+
+    fun setLibraryFilter(filter: LibraryFilter) {
+        _libraryFilter.value = filter
+    }
+
+    fun openCollection(item: CollectionItem, fromSearch: Boolean = false) {
+        if (fromSearch) repo.recordSearchCollection(item)
+        if (item.kind == CollectionKind.ARTIST) {
+            pushDestination(NavDestination.ArtistDetail(item.id, item.title))
+        } else {
+            pushDestination(NavDestination.CollectionDetail(item))
+        }
+    }
+
+    fun openArtist(artistId: String, name: String) {
+        _fullPlayerOpen.value = false
+        _artistPicker.value = null
+        _trackActionTarget.value = null
+        pushDestination(NavDestination.ArtistDetail(artistId, name))
+    }
+
+    fun openAlbumFromPlayer(albumId: String, albumTitle: String) {
+        _fullPlayerOpen.value = false
+        _artistPicker.value = null
+        pushDestination(
+            NavDestination.CollectionDetail(
+                CollectionItem(id = albumId, kind = CollectionKind.ALBUM, title = albumTitle)
+            )
+        )
+    }
+
+    /**
+     * Strictly callable from FullPlayerScreen only (enforced by UI architecture).
+     * Single artist opens directly; multiple artists open the Spotify-style bottom sheet.
+     */
+    fun onFullPlayerArtistsTapped(track: Track) {
+        val artists = track.resolvedArtists
+        if (artists.isEmpty()) return
+        if (artists.size == 1 && !artists.first().browseId.isNullOrBlank()) {
+            val a = artists.first()
+            openArtist(a.browseId!!, a.name)
+            return
+        }
+        val initialRows = artists.map { artist ->
+            ArtistSheetRow(artist = artist, browseId = artist.browseId, avatarUrl = null, resolvedName = artist.name)
+        }
+        _artistPicker.value = ArtistPickerState(track = track, rows = initialRows, isLoading = true)
+        viewModelScope.launch {
+            val enriched = coroutineScope {
+                artists.map { artist ->
+                    async {
+                        val bId = artist.browseId
+                        if (!bId.isNullOrBlank()) {
+                            val page = runCatching { YouTubeClient.artist(bId) }.getOrNull()
+                            ArtistSheetRow(
+                                artist = artist,
+                                browseId = bId,
+                                avatarUrl = page?.thumbnail?.ifBlank { null },
+                                resolvedName = page?.name?.ifBlank { artist.name } ?: artist.name
+                            )
+                        } else {
+                            val res = runCatching { YouTubeClient.searchAll(artist.name) }.getOrNull()
+                            val hit = res?.artists?.firstOrNull()
+                            ArtistSheetRow(
+                                artist = artist,
+                                browseId = hit?.id,
+                                avatarUrl = hit?.thumbnail?.ifBlank { null },
+                                resolvedName = hit?.title?.ifBlank { artist.name } ?: artist.name
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            if (_artistPicker.value?.track?.id == track.id) {
+                _artistPicker.value = ArtistPickerState(track = track, rows = enriched, isLoading = false)
+            }
+        }
+    }
+
+    fun dismissArtistPicker() {
+        _artistPicker.value = null
+    }
+
+    fun openTrackActions(track: Track) {
+        _trackActionTarget.value = track
+    }
+
+    fun dismissTrackActions() {
+        _trackActionTarget.value = null
+    }
+
+    fun openPlaylistCreator(initialTrack: Track? = null) {
+        _playlistCreatorTrack.value = initialTrack
+        _showCreatePlaylistModal.value = true
+    }
+
+    fun dismissPlaylistCreator() {
+        _showCreatePlaylistModal.value = false
+        _playlistCreatorTrack.value = null
+    }
+
+    fun createPlaylist(title: String) {
+        val track = _playlistCreatorTrack.value
+        val pl = repo.createPlaylist(title, track)
+        dismissPlaylistCreator()
+        player.showToast("Playlist « ${pl.title} » créée")
+    }
+
+    fun addTrackToPlaylist(track: Track, playlist: LocalPlaylist) {
+        val added = repo.addTrackToPlaylist(track, playlist.id)
+        player.showToast(if (added) "Ajouté à ${playlist.title}" else "Déjà dans ${playlist.title}")
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        repo.updatePrefs { it.copy(themeMode = mode) }
+    }
+
+    fun setWifiQuality(q: AudioQuality) {
+        repo.updatePrefs { it.copy(wifiQuality = q) }
+    }
+
+    fun setCellularQuality(q: AudioQuality) {
+        repo.updatePrefs { it.copy(cellularQuality = q) }
+    }
+
+    fun setNormalizeVolume(enabled: Boolean) {
+        player.setNormalizeVolume(enabled)
+    }
+
+    fun setAutoplay(enabled: Boolean) {
+        repo.updatePrefs { it.copy(autoplay = enabled) }
+    }
+
+    fun setCrossfade(seconds: Int) {
+        player.setCrossfadeSeconds(seconds.toDouble())
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        player.setPlaybackSpeed(speed.toDouble())
+    }
+}

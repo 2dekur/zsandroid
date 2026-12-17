@@ -1,0 +1,39 @@
+package app.zsound.android
+
+import android.app.Application
+import app.zsound.android.data.LibraryRepository
+import app.zsound.android.player.PlayerController
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+
+class ZsoundApplication : Application(), ImageLoaderFactory {
+    lateinit var libraryRepository: LibraryRepository
+        private set
+    lateinit var playerController: PlayerController
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        libraryRepository = LibraryRepository(this)
+        playerController = PlayerController(this, libraryRepository)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("zs_img_cache"))
+                    .maxSizeBytes(180L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+    }
+}
