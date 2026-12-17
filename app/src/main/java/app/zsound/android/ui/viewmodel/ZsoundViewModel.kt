@@ -642,7 +642,6 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
                 0,
                 PlaySource(item.zsDisplayTitle, item.kind, item.id)
             )
-            repo.rememberCollection(item)
         }
     }
 
