@@ -734,7 +734,8 @@ object YouTubeClient {
 
         val albumRun = metaRuns.firstOrNull { pageType(it) == "MUSIC_PAGE_TYPE_ALBUM" }
         val durText = (metaRuns + fixedRuns)
-            .map { it.optString("text") }
+            .flatMap { it.optString("text").split("•") }
+            .map { it.trim() }
             .firstOrNull { parseDuration(it) > 0 }
             ?: bulletParts.lastOrNull { parseDuration(it) > 0 }
 
