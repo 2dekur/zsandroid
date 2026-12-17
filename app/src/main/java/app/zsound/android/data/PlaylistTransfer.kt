@@ -226,12 +226,25 @@ object PlaylistTransferParser {
 
     fun parseJSON(rawText: String, defaultName: String = "Playlist JSON"): List<ImportedPlaylistDraft> {
         runCatching { jsonCodec.decodeFromString<ZsoundExportBundle>(rawText) }.getOrNull()?.let { bundle ->
-            return bundle.playlists.mapNotNull { pl ->
+            val drafts = mutableListOf<ImportedPlaylistDraft>()
+            if (bundle.likes.isNotEmpty()) {
+                drafts.add(
+                    ImportedPlaylistDraft(
+                        name = "Titres likés",
+                        sourceLabel = "Zsound JSON",
+                        tracks = bundle.likes.map {
+                            ImportedTrackSpec(title = it.title, artist = it.artist, durationSeconds = it.seconds.takeIf { s -> s > 0 })
+                        }
+                    )
+                )
+            }
+            for (pl in bundle.playlists) {
                 val specs = pl.tracks.map {
                     ImportedTrackSpec(title = it.title, artist = it.artist, durationSeconds = it.seconds.takeIf { s -> s > 0 })
                 }
-                if (specs.isEmpty()) null else ImportedPlaylistDraft(pl.title, "Zsound JSON", specs)
+                if (specs.isNotEmpty()) drafts.add(ImportedPlaylistDraft(pl.title, "Zsound JSON", specs))
             }
+            return drafts
         }
         runCatching { jsonCodec.decodeFromString<LocalPlaylist>(rawText) }.getOrNull()?.let { pl ->
             val specs = pl.tracks.map {

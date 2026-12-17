@@ -391,12 +391,16 @@ class CoreLogicTest {
         assertFalse(DiscographyHelper.isFeatTrack(solo))
         assertTrue(DiscographyHelper.isFeatTrack(feat))
 
-        val album24 = CollectionItem(id = "alb1", title = "QALF", subtitle = "Album • 2024", kind = CollectionKind.ALBUM, artistId = "ar1")
-        val single26 = CollectionItem(id = "sgl1", title = "Nouveau", subtitle = "Single • 2026", kind = CollectionKind.ALBUM, artistId = "ar1")
-        val featCol = CollectionItem(id = "ft1", title = "Invité", subtitle = "EP • 2022", kind = CollectionKind.ALBUM, artistId = "ar2")
+        val album24 = CollectionItem(id = "alb1", title = "QALF", subtitle = "Album • 2024", kind = CollectionKind.ALBUM)
+        val single26 = CollectionItem(id = "sgl1", title = "Nouveau", subtitle = "Single • 2026", kind = CollectionKind.ALBUM)
+        val featCol = CollectionItem(id = "ft1", title = "Invité", subtitle = "EP • 2022", kind = CollectionKind.ALBUM)
         val page = ArtistPage(
             id = "ar1",
             name = "Damso",
+            subtitle = "Artiste",
+            thumbnail = "",
+            radioVideoId = null,
+            radioPlaylistId = null,
             topSongs = listOf(solo, feat),
             shelves = listOf(
                 Shelf(id = "sh1", title = "Albums", collections = listOf(album24)),
@@ -405,9 +409,9 @@ class CoreLogicTest {
             )
         )
         val discog = DiscographyHelper.categorize(page)
-        assertEquals(listOf("alb1"), discog.albums.map { it.id })
+        assertEquals(listOf("alb1"), discog.albumsAndEPs.map { it.id })
         assertEquals(listOf("sgl1"), discog.singles.map { it.id })
-        assertEquals(listOf("ft1"), discog.appearsOn.map { it.id })
+        assertEquals(listOf("ft1"), discog.appearsOnCollections.map { it.id })
         assertEquals("sgl1", discog.latestRelease?.id)
 
         val grouped = DiscographyHelper.byYear(listOf(featCol, album24, single26))
@@ -443,9 +447,9 @@ class CoreLogicTest {
         val pl = LocalPlaylist(
             id = "pl1",
             title = "Nuit Bleue",
-            tracks = listOf(Track(id = "v1", title = "Vibe", artist = "SCH", durationSeconds = 190))
+            tracks = listOf(Track(id = "v1", title = "Vibe", artist = "SCH", seconds = 190))
         )
-        val liked = listOf(Track(id = "v2", title = "Feu", artist = "PLK", durationSeconds = 175))
+        val liked = listOf(Track(id = "v2", title = "Feu", artist = "PLK", seconds = 175))
         val encodedJson = PlaylistExporter.encodeJson(listOf(pl), liked)
         val decodedJsonDrafts = PlaylistTransferParser.parseJSON(encodedJson, "Export")
         assertTrue(decodedJsonDrafts.any { it.name == "Nuit Bleue" && it.tracks.firstOrNull()?.title == "Vibe" })
