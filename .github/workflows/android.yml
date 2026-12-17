@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.6"
+            VER="0.0.7"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,9 +75,10 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Finition pixel par pixel (noir pur AMOLED `#000000`, texte `#F5F5F7` / `#A1A1AA`, alignement strict grille 4/8 dp et pochettes 1:1 nettes)
-            - Contrôles du lecteur redessinés : icônes épaisses, zones tactiles >= 48 dp, rebond spring sur Play/Pause (morphing animé + anneau discret de buffering), décalage directionnel sur Suivant/Précédent et retour haptique instantané
-            - Pochette synchronisée glissable par swipe gauche/droite avec transition spring latérale sans flash noir, fermeture du lecteur par glissement vertical et défilement fluide (marquee) des titres longs
-            - Réactivité 0 ms & fluidité 60/120 Hz : horloge de lecture (`PlaybackClockState`) entièrement découplée de l'UI pour supprimer les recompositions pendant la lecture, préchargement des pochettes suivantes et modèles `@Immutable`
+            - Pages artistes complètes façon Spotify : bannière dégradée `#000000`, boutons Lire / Aléatoire / Suivre / Mix Artiste, Dernière sortie (`NOUVEAU` / `SORTI AUJOURD'HUI`), Titres populaires, Albums & EP, Singles, Apparaît sur (Feats), filtres rapides (`Tout`, `Albums`, `Singles`, `Feats`), tri chronologique par année, stats d'écoute locales et crédits feats cliquables
+            - Radar des sorties du vendredi : section Nouveautés / Sorties de la semaine sur l'accueil avec écran dédié et option de notification locale le vendredi matin (09h00)
+            - Recherche instantanée : frappe fluide (~150 ms avec annulation des requêtes obsolètes), carte Meilleur résultat avec bouton Play direct, filtre `Feats` et suppression d'un historique récent par swipe
+            - Importation & exportation de playlists : import local par lien public (Spotify, Apple Music, Deezer) ou fichier (`.csv`, `.m3u`, `.m3u8`, `.json`) avec barre de progression et récapitulatif des titres introuvables, plus export `.json` / `.m3u` pour transférer entre iOS, Android et Windows
+            - Optimisation 60/120 Hz & stabilité : cache mémoire/disque des profils artistes et recherches, nettoyage mémoire automatique et décodage d'images optimisé
           files: Zsound-android.apk
           make_latest: true

@@ -55,6 +55,7 @@ import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
 import app.zsound.android.ui.theme.colorFromHex
 import app.zsound.android.ui.viewmodel.HomeUiState
+import app.zsound.android.ui.viewmodel.ReleaseRadarUiState
 import coil.compose.AsyncImage
 import java.util.Calendar
 
@@ -62,6 +63,7 @@ import java.util.Calendar
 @Composable
 fun HomeScreen(
     homeState: HomeUiState,
+    releaseRadarState: ReleaseRadarUiState,
     library: LibraryPayload,
     zsMixes: List<ZSMix>,
     currentTrackId: String?,
@@ -73,6 +75,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onDisableOffline: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenReleaseRadar: () -> Unit,
     onPlayTrack: (Track, List<Track>, String) -> Unit,
     onOpenCollection: (CollectionItem) -> Unit,
     onOpenMix: (ZSMix) -> Unit,
@@ -298,6 +301,17 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+
+            if (releaseRadarState.items.isNotEmpty() || releaseRadarState.isLoading) {
+                item(key = "release_radar_home") {
+                    ReleaseRadarSection(
+                        radarState = releaseRadarState,
+                        palette = palette,
+                        onOpenAll = onOpenReleaseRadar,
+                        onOpenDrop = onOpenCollection
+                    )
                 }
             }
 

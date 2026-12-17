@@ -28,18 +28,23 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -64,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.DiscographyHelper
 import app.zsound.android.model.MoodItem
 import app.zsound.android.model.RecentSearchItem
 import app.zsound.android.model.Track
@@ -80,6 +86,7 @@ import app.zsound.android.ui.viewmodel.SearchPhase
 import app.zsound.android.ui.viewmodel.SearchUiState
 import coil.compose.AsyncImage
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     searchState: SearchUiState,
@@ -101,6 +108,7 @@ fun SearchScreen(
     onCancelDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onPlayTrack: (Track, List<Track>, String, Boolean) -> Unit,
+    onPlayTopHit: (CollectionItem, List<Track>) -> Unit,
     onTrackMore: (Track) -> Unit,
     onOpenCollection: (CollectionItem, Boolean) -> Unit,
     onOpenMood: (MoodItem) -> Unit
@@ -340,28 +348,55 @@ fun SearchScreen(
                                 )
                             }
                         } else {
-                            itemsIndexed(recentHistory, key = { idx, it -> "rh_${idx}_${it.id}" }) { _, item ->
-                                RecentHistoryRow(
-                                    item = item,
-                                    palette = palette,
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        keyboard?.hide()
-                                        when (item.kind) {
-                                            RecentSearchItem.Kind.TRACK -> item.track?.let { t ->
-                                                onPlayTrack(t, listOf(t), "Recherche récente", false)
-                                            }
-                                            RecentSearchItem.Kind.COLLECTION -> item.collection?.let { c ->
-                                                onOpenCollection(c, false)
-                                            }
-                                            RecentSearchItem.Kind.QUERY -> {
-                                                val q = item.query.orEmpty()
-                                                if (q.isNotBlank()) onSubmit(q)
-                                            }
-                                        }
-                                    },
-                                    onRemove = { onRemoveRecent(item.id) }
+                            itemsIndexed(recentHistory, key = { _, it -> it.id }) { _, item ->
+                                val dismissState = rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { valDismiss ->
+                                        if (valDismiss == SwipeToDismissBoxValue.EndToStart) {
+                                            onRemoveRecent(item.id)
+                                            true
+                                        } else false
+                                    }
                                 )
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    enableDismissFromStartToEnd = false,
+                                    backgroundContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFFD9383A))
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Supprimer", tint = Color.White)
+                                        }
+                                    }
+                                ) {
+                                    Box(modifier = Modifier.background(palette.bg)) {
+                                        RecentHistoryRow(
+                                            item = item,
+                                            palette = palette,
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                keyboard?.hide()
+                                                when (item.kind) {
+                                                    RecentSearchItem.Kind.TRACK -> item.track?.let { t ->
+                                                        onPlayTrack(t, listOf(t), "Recherche récente", false)
+                                                    }
+                                                    RecentSearchItem.Kind.COLLECTION -> item.collection?.let { c ->
+                                                        onOpenCollection(c, false)
+                                                    }
+                                                    RecentSearchItem.Kind.QUERY -> {
+                                                        val q = item.query.orEmpty()
+                                                        if (q.isNotBlank()) onSubmit(q)
+                                                    }
+                                                }
+                                            },
+                                            onRemove = { onRemoveRecent(item.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -479,6 +514,7 @@ fun SearchScreen(
                             }
                             else -> {
                                 val res = searchState.results
+                                val featSongs = remember(res.songs) { res.songs.filter { DiscographyHelper.isFeatTrack(it) } }
                                 val topItem = res.top ?: res.artists.firstOrNull()
                                 val hasAny = topItem != null || res.songs.isNotEmpty() ||
                                     res.artists.isNotEmpty() || res.albums.isNotEmpty() || res.playlists.isNotEmpty()
@@ -548,22 +584,40 @@ fun SearchScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.textMuted)
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        keyboard?.hide()
+                                                        onPlayTopHit(topItem, res.songs)
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(CircleShape)
+                                                        .background(palette.accent)
+                                                ) {
+                                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Lire", tint = Color.White, modifier = Modifier.size(22.dp))
+                                                }
                                             }
                                         }
                                     }
 
-                                    if ((searchState.filter == SearchFilter.ALL || searchState.filter == SearchFilter.SONGS) && res.songs.isNotEmpty()) {
+                                    val shownSongs = when (searchState.filter) {
+                                        SearchFilter.ALL -> res.songs
+                                        SearchFilter.SONGS -> res.songs
+                                        SearchFilter.FEATS -> featSongs
+                                        else -> emptyList()
+                                    }
+                                    if (shownSongs.isNotEmpty()) {
                                         item(key = "songs_header") {
                                             Text(
-                                                text = "Titres",
+                                                text = if (searchState.filter == SearchFilter.FEATS) "Feats" else "Titres",
                                                 color = palette.textPrimary,
                                                 fontSize = 18.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                                             )
                                         }
-                                        itemsIndexed(res.songs, key = { idx, it -> "sr_${idx}_${it.id}" }) { _, track ->
+                                        itemsIndexed(shownSongs, key = { idx, it -> "sr_${idx}_${it.id}" }) { _, track ->
                                             TrackRow(
                                                 track = track,
                                                 isActive = track.id == currentTrackId,
@@ -574,7 +628,9 @@ fun SearchScreen(
                                                 onCancelDownload = onCancelDownload,
                                                 onDeleteDownload = onDeleteDownload,
                                                 onPlay = {
-                                                    onPlayTrack(track, res.songs, "Recherche « ${phase.query} »", true)
+                                                    focusManager.clearFocus()
+                                                    keyboard?.hide()
+                                                    onPlayTrack(track, shownSongs, "Recherche « ${phase.query} »", true)
                                                 },
                                                 onMore = { onTrackMore(track) },
                                                 modifier = Modifier.padding(horizontal = 4.dp)

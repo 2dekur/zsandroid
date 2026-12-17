@@ -70,7 +70,8 @@ data class UserPrefs(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val shuffle: Boolean = false,
     val offlineMode: Boolean = false,
-    val downloadQuality: AudioQuality = AudioQuality.ZS
+    val downloadQuality: AudioQuality = AudioQuality.ZS,
+    val fridayRadarNotifications: Boolean = false
 )
 
 class LibraryRepository(private val context: Context) {
@@ -99,6 +100,7 @@ class LibraryRepository(private val context: Context) {
         val SHUFFLE = booleanPreferencesKey("zs.shuffle")
         val OFFLINE_MODE = booleanPreferencesKey("zs.offlineMode")
         val DOWNLOAD_QUALITY = stringPreferencesKey("zs.downloadQuality")
+        val FRIDAY_RADAR_NOTIF = booleanPreferencesKey("zs.fridayRadarNotif")
     }
 
     init {
@@ -116,7 +118,8 @@ class LibraryRepository(private val context: Context) {
                 shuffle = map[Keys.SHUFFLE] ?: false,
                 offlineMode = map[Keys.OFFLINE_MODE] ?: false,
                 downloadQuality = map[Keys.DOWNLOAD_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
-                    ?.takeIf { it != AudioQuality.AUTO } ?: AudioQuality.ZS
+                    ?.takeIf { it != AudioQuality.AUTO } ?: AudioQuality.ZS,
+                fridayRadarNotifications = map[Keys.FRIDAY_RADAR_NOTIF] ?: false
             )
         }
     }
@@ -166,6 +169,7 @@ class LibraryRepository(private val context: Context) {
                         p[Keys.SHUFFLE] = next.shuffle
                         p[Keys.OFFLINE_MODE] = next.offlineMode
                         p[Keys.DOWNLOAD_QUALITY] = next.downloadQuality.name
+                        p[Keys.FRIDAY_RADAR_NOTIF] = next.fridayRadarNotifications
                     }
                 }
             }
@@ -278,6 +282,35 @@ class LibraryRepository(private val context: Context) {
         )
         mutateLibrary { cur -> cur.copy(playlists = listOf(pl) + cur.playlists) }
         return pl
+    }
+
+    fun importPlaylist(title: String, tracks: List<Track>): LocalPlaylist {
+        val clean = title.trim().ifEmpty { "Playlist importée" }
+        val unique = tracks.distinctBy { it.id }
+        val pl = LocalPlaylist(
+            id = "zs-${UUID.randomUUID().toString().take(8)}",
+            title = clean,
+            tracks = unique
+        )
+        mutateLibrary { cur -> cur.copy(playlists = listOf(pl) + cur.playlists) }
+        return pl
+    }
+
+    fun artistListenCount(artistName: String, artistId: String?): Int {
+        val norm = artistName.lowercase().trim()
+        val ids = HashSet<String>()
+        var hits = 0
+        for (rec in _library.value.playLog) {
+            val matchId = !artistId.isNullOrBlank() &&
+                (rec.track.artistId == artistId || rec.track.resolvedArtists.any { it.browseId == artistId })
+            val matchName = norm.isNotEmpty() &&
+                rec.track.resolvedArtists.any { it.name.lowercase().trim() == norm }
+            if (matchId || matchName) {
+                hits += 1
+                ids.add(rec.track.id)
+            }
+        }
+        return maxOf(ids.size, hits.coerceAtMost(ids.size))
     }
 
     fun addTrackToPlaylist(track: Track, playlistId: String): Boolean {

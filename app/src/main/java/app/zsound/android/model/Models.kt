@@ -2,6 +2,8 @@ package app.zsound.android.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -281,6 +283,8 @@ data class CollectionPage(
     val tracks: List<Track>
 )
 
+@Immutable
+@Serializable
 data class ArtistPage(
     val id: String,
     val name: String,
@@ -291,6 +295,166 @@ data class ArtistPage(
     val topSongs: List<Track>,
     val shelves: List<Shelf>
 )
+
+@Immutable
+enum class ArtistDiscographyCategory(val label: String) {
+    ALL("Tout"),
+    ALBUMS("Albums"),
+    SINGLES("Singles"),
+    FEATS("Feats")
+}
+
+@Immutable
+@Serializable
+enum class ReleaseBadge(val label: String?) {
+    TODAY("SORTI AUJOURD'HUI"),
+    NEW("NOUVEAU"),
+    NONE(null)
+}
+
+@Immutable
+@Serializable
+data class ReleaseRadarItem(
+    val id: String,
+    val collection: CollectionItem,
+    val artistName: String,
+    val artistId: String,
+    val releaseYear: Int?,
+    val badge: ReleaseBadge,
+    val sortScore: Int
+)
+
+@Immutable
+data class ArtistDiscography(
+    val latestRelease: CollectionItem?,
+    val latestBadge: ReleaseBadge,
+    val albumsAndEPs: List<CollectionItem>,
+    val singles: List<CollectionItem>,
+    val appearsOnCollections: List<CollectionItem>,
+    val featTracks: List<Track>,
+    val otherShelves: List<Shelf>
+)
+
+object DiscographyHelper {
+    private val yearRegex = Regex("\\b(19[5-9]\\d|20[0-3]\\d)\\b")
+
+    fun extractYear(text: String): Int? =
+        yearRegex.findAll(text).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    fun isRecentDrop(
+        subtitle: String,
+        year: Int?,
+        isTopItem: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): ReleaseBadge {
+        val low = subtitle.lowercase(Locale.ROOT)
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val currentYear = cal.get(Calendar.YEAR)
+        val isFriday = cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+
+        if (low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti")) {
+            return ReleaseBadge.TODAY
+        }
+        if (low.contains("nouveau") || low.contains("nouvelle") || low.contains("new") ||
+            low.contains("hier") || low.contains("il y a") || low.contains("semaine")
+        ) {
+            return if (isFriday) ReleaseBadge.TODAY else ReleaseBadge.NEW
+        }
+        if (isTopItem && year != null && year >= currentYear) {
+            return if (isFriday) ReleaseBadge.TODAY else ReleaseBadge.NEW
+        }
+        return ReleaseBadge.NONE
+    }
+
+    fun isFeatTrack(track: Track): Boolean {
+        if (track.resolvedArtists.size > 1) return true
+        val low = track.title.lowercase(Locale.ROOT)
+        return low.contains("feat.") || low.contains("ft.") || low.contains("featuring") ||
+            low.contains(" x ") || low.contains(" × ")
+    }
+
+    fun categorize(
+        artist: ArtistPage,
+        extraTracks: List<Track> = emptyList(),
+        nowMs: Long = System.currentTimeMillis()
+    ): ArtistDiscography {
+        val albums = mutableListOf<CollectionItem>()
+        val singles = mutableListOf<CollectionItem>()
+        val appearsOn = mutableListOf<CollectionItem>()
+        val others = mutableListOf<Shelf>()
+
+        for (shelf in artist.shelves) {
+            val t = shelf.title.lowercase(Locale.ROOT)
+            if (shelf.collections.isNotEmpty()) {
+                when {
+                    t.contains("single") || (t.contains("ep") && !t.contains("album")) -> singles.addAll(shelf.collections)
+                    t.contains("album") -> albums.addAll(shelf.collections)
+                    t.contains("appara") || t.contains("appears") || t.contains("feat") ||
+                        t.contains("compil") || t.contains("présent") -> appearsOn.addAll(shelf.collections)
+                    else -> others.add(shelf)
+                }
+            } else if (shelf.tracks.isNotEmpty()) {
+                others.add(shelf)
+            }
+        }
+
+        val dedupAlbums = albums.distinctBy { it.id }
+        val dedupSingles = singles.distinctBy { it.id }
+        val dedupAppears = appearsOn.distinctBy { it.id }
+
+        val topSingle = dedupSingles.firstOrNull()
+        val topAlbum = dedupAlbums.firstOrNull()
+        val singleYear = topSingle?.let { extractYear("${it.title} ${it.subtitle}") } ?: 0
+        val albumYear = topAlbum?.let { extractYear("${it.title} ${it.subtitle}") } ?: 0
+        val latest = when {
+            topSingle != null && topAlbum != null -> if (singleYear >= albumYear) topSingle else topAlbum
+            else -> topSingle ?: topAlbum
+        }
+        val latestYear = latest?.let { extractYear("${it.title} ${it.subtitle}") }
+        val badge = latest?.let { isRecentDrop(it.subtitle, latestYear, isTopItem = true, nowMs = nowMs) } ?: ReleaseBadge.NONE
+
+        val normName = artist.name.lowercase(Locale.ROOT).trim()
+        val seenTracks = HashSet<String>()
+        val feats = mutableListOf<Track>()
+        for (tr in artist.topSongs + others.flatMap { it.tracks } + extraTracks) {
+            if (!seenTracks.add(tr.id)) continue
+            val list = tr.resolvedArtists
+            val matchId = artist.id.isNotEmpty() && (tr.artistId == artist.id || list.any { it.browseId == artist.id })
+            val matchName = normName.isNotEmpty() && list.any { it.name.lowercase(Locale.ROOT).contains(normName) }
+            if (isFeatTrack(tr) && (matchId || matchName)) {
+                feats.add(tr)
+            }
+        }
+
+        return ArtistDiscography(
+            latestRelease = latest,
+            latestBadge = badge,
+            albumsAndEPs = dedupAlbums,
+            singles = dedupSingles,
+            appearsOnCollections = dedupAppears,
+            featTracks = feats,
+            otherShelves = others
+        )
+    }
+
+    fun byYear(items: List<CollectionItem>): List<Pair<String, List<CollectionItem>>> {
+        val grouped = sortedMapOf<Int, MutableList<CollectionItem>>(compareByDescending { it })
+        val unknown = mutableListOf<CollectionItem>()
+        for (item in items) {
+            val y = extractYear("${item.title} ${item.subtitle}")
+            if (y != null) {
+                grouped.getOrPut(y) { mutableListOf() }.add(item)
+            } else {
+                unknown.add(item)
+            }
+        }
+        val out = grouped.entries.map { (y, list) -> "$y" to list.toList() }.toMutableList()
+        if (unknown.isNotEmpty()) {
+            out.add("Autres sorties" to unknown)
+        }
+        return out
+    }
+}
 
 @Immutable
 @Serializable

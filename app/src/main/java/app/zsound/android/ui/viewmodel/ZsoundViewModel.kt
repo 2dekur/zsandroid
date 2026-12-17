@@ -12,10 +12,18 @@ import androidx.lifecycle.viewModelScope
 import app.zsound.android.BuildConfig
 import app.zsound.android.ZsoundApplication
 import app.zsound.android.data.AppUpdater
+import app.zsound.android.data.FridayRadarScheduler
 import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.LyricsClient
 import app.zsound.android.data.OfflineRepository
+import app.zsound.android.data.PlaylistExporter
+import app.zsound.android.data.PlaylistImportProgress
+import app.zsound.android.data.PlaylistImportReport
+import app.zsound.android.data.PlaylistLinkImporter
+import app.zsound.android.data.PlaylistMatcher
+import app.zsound.android.data.PlaylistTransferParser
 import app.zsound.android.data.RecommendationEngine
+import app.zsound.android.data.ReleaseRadarRepository
 import app.zsound.android.data.UserPrefs
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.AppThemeMode
@@ -27,6 +35,7 @@ import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.MoodGroup
 import app.zsound.android.model.MoodItem
 import app.zsound.android.model.OfflineTrackEntry
+import app.zsound.android.model.ReleaseRadarItem
 import app.zsound.android.model.SearchResults
 import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
@@ -60,6 +69,7 @@ sealed interface NavDestination {
     data object DownloadsDetail : NavDestination
     data class MoodDetail(val mood: MoodItem) : NavDestination
     data class MixDetail(val mix: ZSMix) : NavDestination
+    data object ReleaseRadar : NavDestination
 }
 
 sealed interface SearchPhase {
@@ -74,6 +84,7 @@ enum class SearchFilter(val label: String) {
     SONGS("Titres"),
     ARTISTS("Artistes"),
     ALBUMS("Albums"),
+    FEATS("Feats"),
     PLAYLISTS("Playlists")
 }
 
@@ -135,10 +146,27 @@ data class UpdateUiState(
     val downloadProgress: Float = 0f
 )
 
+@Immutable
+data class ReleaseRadarUiState(
+    val items: List<ReleaseRadarItem> = emptyList(),
+    val isLoading: Boolean = false
+)
+
+@Immutable
+data class PlaylistImportUiState(
+    val isOpen: Boolean = false,
+    val isWorking: Boolean = false,
+    val statusText: String = "",
+    val progress: PlaylistImportProgress? = null,
+    val report: PlaylistImportReport? = null,
+    val errorText: String? = null
+)
+
 class ZsoundViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZsoundApplication
     val repo = app.libraryRepository
     val offline: OfflineRepository = app.offlineRepository
+    val radar: ReleaseRadarRepository = app.releaseRadarRepository
     val player: PlayerController = app.playerController
 
     val libraryState: StateFlow<LibraryPayload> = repo.library
@@ -189,7 +217,16 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+    private val _releaseRadarState = MutableStateFlow(ReleaseRadarUiState(items = radar.items.value))
+    val releaseRadarState: StateFlow<ReleaseRadarUiState> = _releaseRadarState.asStateFlow()
+
+    private val _importState = MutableStateFlow(PlaylistImportUiState())
+    val importState: StateFlow<PlaylistImportUiState> = _importState.asStateFlow()
+
     private var suggestionJob: kotlinx.coroutines.Job? = null
+    private var instantSearchJob: kotlinx.coroutines.Job? = null
+    private var radarJob: kotlinx.coroutines.Job? = null
+    private var importJob: kotlinx.coroutines.Job? = null
     private var lastLoadedLyricsTrackId: String? = null
     private var lastLoadedRecsArtistKey: String? = null
 
@@ -197,6 +234,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { loadHome(forceRefresh = false) }
         viewModelScope.launch { loadMoodsIfNeeded() }
         viewModelScope.launch { checkForUpdates() }
+        viewModelScope.launch { refreshReleaseRadar(force = false) }
         viewModelScope.launch {
             player.state.collect { st ->
                 val cur = st.current
@@ -298,6 +336,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
             _homeState.update { it.copy(isLoading = false, isRefreshing = false, errorMessage = null) }
             return
         }
+        refreshReleaseRadar(force = forceRefresh)
         viewModelScope.launch {
             if (_homeState.value.shelves.isEmpty()) {
                 _homeState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -396,23 +435,27 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSearchQuery(newQuery: String) {
-        _searchState.update {
-            it.copy(
-                query = newQuery,
-                errorMessage = null,
-                phase = if (newQuery.isBlank()) SearchPhase.FocusedEmpty else SearchPhase.Suggesting(newQuery)
-            )
-        }
         suggestionJob?.cancel()
-        if (newQuery.isBlank()) {
-            _searchState.update { it.copy(suggestions = emptyList()) }
+        instantSearchJob?.cancel()
+        val trimmed = newQuery.trim()
+        if (trimmed.isEmpty()) {
+            _searchState.update {
+                it.copy(
+                    query = newQuery,
+                    suggestions = emptyList(),
+                    isLoading = false,
+                    errorMessage = null,
+                    phase = SearchPhase.FocusedEmpty
+                )
+            }
             return
         }
         if (repo.prefs.value.offlineMode) {
-            val localHits = offline.searchOffline(newQuery)
+            val localHits = offline.searchOffline(trimmed)
             _searchState.update {
                 it.copy(
-                    phase = SearchPhase.Results(newQuery),
+                    query = newQuery,
+                    phase = SearchPhase.Results(trimmed),
                     results = SearchResults(null, localHits, emptyList(), emptyList(), emptyList()),
                     suggestions = emptyList(),
                     isLoading = false,
@@ -421,11 +464,57 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        suggestionJob = viewModelScope.launch {
-            delay(180)
-            val list = runCatching { YouTubeClient.suggestions(newQuery) }.getOrDefault(emptyList())
-            if (_searchState.value.query == newQuery) {
-                _searchState.update { it.copy(suggestions = list) }
+        if (trimmed.length >= 2) {
+            val hasResults = _searchState.value.phase is SearchPhase.Results
+            _searchState.update {
+                it.copy(
+                    query = newQuery,
+                    phase = SearchPhase.Results(trimmed),
+                    isLoading = !hasResults,
+                    errorMessage = null
+                )
+            }
+            instantSearchJob = viewModelScope.launch {
+                delay(150)
+                val res = runCatching { YouTubeClient.searchAll(trimmed) }
+                if (_searchState.value.query.trim() == trimmed) {
+                    res.onSuccess { results ->
+                        _searchState.update {
+                            it.copy(
+                                phase = SearchPhase.Results(trimmed),
+                                results = results,
+                                suggestions = emptyList(),
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        }
+                    }.onFailure { err ->
+                        _searchState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = if (it.results.songs.isEmpty() && it.results.artists.isEmpty()) {
+                                    err.message ?: "Erreur réseau"
+                                } else null
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            _searchState.update {
+                it.copy(
+                    query = newQuery,
+                    errorMessage = null,
+                    isLoading = false,
+                    phase = SearchPhase.Suggesting(newQuery)
+                )
+            }
+            suggestionJob = viewModelScope.launch {
+                delay(140)
+                val list = runCatching { YouTubeClient.suggestions(trimmed) }.getOrDefault(emptyList())
+                if (_searchState.value.query == newQuery) {
+                    _searchState.update { it.copy(suggestions = list) }
+                }
             }
         }
     }
@@ -434,6 +523,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         val q = (queryOverride ?: _searchState.value.query).trim()
         if (q.isEmpty()) return
         suggestionJob?.cancel()
+        instantSearchJob?.cancel()
         repo.addSearchQuery(q)
         if (repo.prefs.value.offlineMode) {
             val localHits = offline.searchOffline(q)
@@ -456,7 +546,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
                 errorMessage = null
             )
         }
-        viewModelScope.launch {
+        instantSearchJob = viewModelScope.launch {
             val res = runCatching { YouTubeClient.searchAll(q) }
             res.onSuccess { results ->
                 _searchState.update {
@@ -472,6 +562,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cancelSearch() {
         suggestionJob?.cancel()
+        instantSearchJob?.cancel()
         _searchState.update {
             it.copy(
                 query = "",
@@ -481,6 +572,174 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
                 isLoading = false,
                 errorMessage = null
             )
+        }
+    }
+
+    fun searchPrefilled(query: String) {
+        _fullPlayerOpen.value = false
+        _importState.update { it.copy(isOpen = false) }
+        _selectedTab.value = RootTab.SEARCH
+        _tabStacks.update { it + (RootTab.SEARCH to emptyList()) }
+        submitSearch(query)
+    }
+
+    fun openArtistCredit(credit: TrackArtist) {
+        val bid = credit.browseId
+        if (!bid.isNullOrBlank()) {
+            openArtist(bid, credit.name)
+            return
+        }
+        viewModelScope.launch {
+            val res = runCatching { YouTubeClient.searchAll(credit.name) }.getOrNull()
+            val hit = res?.artists?.firstOrNull { it.title.equals(credit.name, ignoreCase = true) }
+                ?: res?.artists?.firstOrNull()
+            if (hit != null) {
+                openArtist(hit.id, hit.title)
+            } else {
+                player.showToast("Page artiste indisponible")
+            }
+        }
+    }
+
+    fun playTopSearchHit(topItem: CollectionItem, fallbackSongs: List<Track>) {
+        repo.recordSearchCollection(topItem)
+        if (fallbackSongs.isNotEmpty()) {
+            player.playList(
+                fallbackSongs,
+                0,
+                PlaySource(topItem.zsDisplayTitle, topItem.kind, topItem.id)
+            )
+            return
+        }
+        viewModelScope.launch {
+            if (topItem.kind == CollectionKind.ARTIST) {
+                val page = runCatching { YouTubeClient.artist(topItem.id) }.getOrNull()
+                if (page != null && page.topSongs.isNotEmpty()) {
+                    player.playList(page.topSongs, 0, PlaySource(page.name, CollectionKind.ARTIST, page.id))
+                }
+            } else {
+                val col = runCatching { YouTubeClient.collection(topItem) }.getOrNull()
+                if (col != null && col.tracks.isNotEmpty()) {
+                    player.playList(col.tracks, 0, PlaySource(col.title, col.kind, col.id))
+                }
+            }
+        }
+    }
+
+    fun refreshReleaseRadar(force: Boolean = true) {
+        if (repo.prefs.value.offlineMode) return
+        if (!force && !radar.isStale()) {
+            _releaseRadarState.value = ReleaseRadarUiState(items = radar.items.value, isLoading = false)
+            return
+        }
+        radarJob?.cancel()
+        radarJob = viewModelScope.launch {
+            _releaseRadarState.update { it.copy(isLoading = it.items.isEmpty()) }
+            val fresh = runCatching { radar.refresh(repo.library.value, force = force) }.getOrDefault(radar.items.value)
+            _releaseRadarState.value = ReleaseRadarUiState(items = fresh, isLoading = false)
+        }
+    }
+
+    fun setFridayRadarNotifications(enabled: Boolean) {
+        repo.updatePrefs { it.copy(fridayRadarNotifications = enabled) }
+        FridayRadarScheduler.sync(app, enabled)
+        player.showToast(if (enabled) "Notification du vendredi activée (09h00)" else "Notification désactivée")
+    }
+
+    fun openImportSheet() {
+        _importState.update { it.copy(isOpen = true, errorText = null) }
+    }
+
+    fun dismissImportSheet() {
+        importJob?.cancel()
+        _importState.update { it.copy(isOpen = false, isWorking = false, statusText = "") }
+    }
+
+    fun resetImportReport() {
+        _importState.update { PlaylistImportUiState(isOpen = true) }
+    }
+
+    fun cancelImport() {
+        importJob?.cancel()
+        _importState.update { it.copy(isWorking = false, statusText = "", progress = null) }
+    }
+
+    fun startLinkImport(rawUrl: String) {
+        val clean = rawUrl.trim()
+        if (clean.isEmpty()) return
+        importJob?.cancel()
+        _importState.update {
+            it.copy(isWorking = true, statusText = "Extraction de la playlist…", errorText = null, report = null, progress = null)
+        }
+        importJob = viewModelScope.launch {
+            runCatching {
+                val draft = PlaylistLinkImporter.importFromUrl(clean)
+                runMatchingDrafts(listOf(draft))
+            }.onFailure { err ->
+                _importState.update { it.copy(isWorking = false, errorText = err.message ?: "Impossible d'importer ce lien.") }
+            }
+        }
+    }
+
+    fun startFileImport(rawText: String, fileName: String) {
+        importJob?.cancel()
+        _importState.update {
+            it.copy(isWorking = true, statusText = "Lecture du fichier…", errorText = null, report = null, progress = null)
+        }
+        importJob = viewModelScope.launch {
+            runCatching {
+                val drafts = PlaylistTransferParser.parseFileText(rawText, fileName)
+                if (drafts.isEmpty()) throw IllegalStateException("Aucun titre trouvé dans ce fichier.")
+                runMatchingDrafts(drafts)
+            }.onFailure { err ->
+                _importState.update { it.copy(isWorking = false, errorText = err.message ?: "Fichier illisible.") }
+            }
+        }
+    }
+
+    private suspend fun runMatchingDrafts(drafts: List<app.zsound.android.data.ImportedPlaylistDraft>) {
+        val first = drafts.firstOrNull() ?: throw IllegalStateException("Aucun titre trouvé.")
+        _importState.update { it.copy(statusText = "Correspondance sur Zsound…") }
+        val allMatched = mutableListOf<Track>()
+        val allUnmatched = mutableListOf<app.zsound.android.data.ImportedTrackSpec>()
+        var createdId: String? = null
+
+        for (draft in drafts) {
+            val rep = PlaylistMatcher.matchTracks(draft) { prog ->
+                _importState.update { it.copy(progress = prog) }
+            }
+            if (rep.matched.isNotEmpty()) {
+                val created = repo.importPlaylist(rep.playlistName, rep.matched)
+                if (createdId == null) createdId = created.id
+            }
+            allMatched.addAll(rep.matched)
+            allUnmatched.addAll(rep.unmatched)
+        }
+
+        val finalReport = PlaylistImportReport(
+            playlistId = createdId,
+            playlistName = if (drafts.size > 1) "${drafts.size} playlists importées" else first.name,
+            sourceLabel = first.sourceLabel,
+            matched = allMatched,
+            unmatched = allUnmatched
+        )
+        _importState.update { it.copy(isWorking = false, report = finalReport, statusText = "") }
+        player.showToast("${allMatched.size} titre${if (allMatched.size > 1) "s" else ""} importé${if (allMatched.size > 1) "s" else ""}")
+    }
+
+    fun exportPlaylistsAndShare(context: Context, asJson: Boolean) {
+        val lib = repo.library.value
+        runCatching {
+            val uri = PlaylistExporter.exportToShareUri(context, lib.playlists, lib.likes, asJson)
+            val mime = if (asJson) "application/json" else "audio/x-mpegurl"
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Exporter mes playlists").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            player.showToast("Impossible d'exporter les playlists")
         }
     }
 

@@ -20,7 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +83,10 @@ fun SettingsScreen(
     onAutoplayChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
     onSpeedChange: (Float) -> Unit,
+    onFridayRadarNotifChange: (Boolean) -> Unit,
+    onOpenImportSheet: () -> Unit,
+    onExportJson: () -> Unit,
+    onExportM3u: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit
 ) {
@@ -309,6 +315,68 @@ fun SettingsScreen(
                             color = Color(0xFFFF6B6B),
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+        }
+
+        item(key = "radar_transfer_section") {
+            SettingsCard(title = "PLAYLISTS & RADAR", palette = palette) {
+                ToggleRow(
+                    title = "Radar du vendredi (09h00)",
+                    subtitle = "Notification locale des sorties de tes artistes suivis",
+                    checked = prefs.fridayRadarNotifications,
+                    palette = palette,
+                    onCheckedChange = onFridayRadarNotifChange
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = palette.edge)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.accent.copy(alpha = 0.14f))
+                        .clickable(onClick = onOpenImportSheet)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, tint = palette.accentLight, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Importer une playlist",
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Spotify, Apple Music, Deezer, CSV, M3U, JSON",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportJson,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.UploadFile, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exporter .JSON", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onExportM3u,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.UploadFile, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exporter .M3U", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

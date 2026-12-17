@@ -2,20 +2,29 @@ package app.zsound.android
 
 import app.zsound.android.data.AppUpdater
 import app.zsound.android.data.OfflineRepository
+import app.zsound.android.data.PlaylistExporter
+import app.zsound.android.data.PlaylistLinkImporter
+import app.zsound.android.data.PlaylistProvider
+import app.zsound.android.data.PlaylistTransferParser
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.YouTubeClient
+import app.zsound.android.model.ArtistPage
 import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.AudioFormat
 import app.zsound.android.model.AudioQuality
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
+import app.zsound.android.model.DiscographyHelper
+import app.zsound.android.model.LocalPlaylist
 import app.zsound.android.model.LyricLine
 import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.OfflineLibraryIndex
 import app.zsound.android.model.OfflineTrackEntry
 import app.zsound.android.model.RecommendationState
 import app.zsound.android.model.ResolvedStream
+import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
+import app.zsound.android.model.TrackArtist
 import app.zsound.android.model.ZSEditorial
 import app.zsound.android.model.formatStorageBytes
 import app.zsound.android.player.PlaybackClockState
@@ -364,5 +373,105 @@ class CoreLogicTest {
         assertFalse(state.isBuffering)
         assertEquals(42.5, clock.currentTimeSec, 0.001)
         assertEquals(210.0, clock.durationSec, 0.001)
+    }
+
+    @Test
+    fun discographyHelperCategorizesAndExtractsYears() {
+        assertEquals(2024, DiscographyHelper.extractYear("Album • 2024"))
+        assertEquals(2026, DiscographyHelper.extractYear("Single (2026)"))
+        assertEquals(null, DiscographyHelper.extractYear("Sans date"))
+
+        val solo = Track(id = "t1", title = "Intro", artist = "Damso", artists = listOf(TrackArtist("Damso", "ar1")))
+        val feat = Track(
+            id = "t2",
+            title = "Duo (feat. Hamza)",
+            artist = "Damso, Hamza",
+            artists = listOf(TrackArtist("Damso", "ar1"), TrackArtist("Hamza", "ar2"))
+        )
+        assertFalse(DiscographyHelper.isFeatTrack(solo))
+        assertTrue(DiscographyHelper.isFeatTrack(feat))
+
+        val album24 = CollectionItem(id = "alb1", title = "QALF", subtitle = "Album • 2024", kind = CollectionKind.ALBUM, artistId = "ar1")
+        val single26 = CollectionItem(id = "sgl1", title = "Nouveau", subtitle = "Single • 2026", kind = CollectionKind.ALBUM, artistId = "ar1")
+        val featCol = CollectionItem(id = "ft1", title = "Invité", subtitle = "EP • 2022", kind = CollectionKind.ALBUM, artistId = "ar2")
+        val page = ArtistPage(
+            id = "ar1",
+            name = "Damso",
+            topSongs = listOf(solo, feat),
+            shelves = listOf(
+                Shelf(id = "sh1", title = "Albums", collections = listOf(album24)),
+                Shelf(id = "sh2", title = "Singles & EP", collections = listOf(single26)),
+                Shelf(id = "sh3", title = "Apparaît sur", collections = listOf(featCol))
+            )
+        )
+        val discog = DiscographyHelper.categorize(page)
+        assertEquals(listOf("alb1"), discog.albums.map { it.id })
+        assertEquals(listOf("sgl1"), discog.singles.map { it.id })
+        assertEquals(listOf("ft1"), discog.appearsOn.map { it.id })
+        assertEquals("sgl1", discog.latestRelease?.id)
+
+        val grouped = DiscographyHelper.byYear(listOf(featCol, album24, single26))
+        assertEquals(listOf("2026", "2024", "2022"), grouped.map { it.first })
+    }
+
+    @Test
+    fun playlistTransferParsersAndExporterRoundtrip() {
+        val csv = """
+            Track Name,Artist Name(s),Duration (ms)
+            "Macarena","Damso",205000
+            "Amour","Orelsan, Ninho",180000
+        """.trimIndent()
+        val csvDraft = PlaylistTransferParser.parseCSV(csv, "Exportify Test")
+        assertEquals(2, csvDraft.tracks.size)
+        assertEquals("Macarena", csvDraft.tracks[0].title)
+        assertEquals("Damso", csvDraft.tracks[0].artist)
+        assertEquals(205, csvDraft.tracks[0].durationSeconds)
+
+        val m3u = """
+            #EXTM3U
+            #PLAYLIST:Mes Classiques
+            #EXTINF:198,Ninho - Jef
+            https://example.com/1
+        """.trimIndent()
+        val m3uDraft = PlaylistTransferParser.parseM3U(m3u, "Fallback")
+        assertEquals("Mes Classiques", m3uDraft.name)
+        assertEquals(1, m3uDraft.tracks.size)
+        assertEquals("Jef", m3uDraft.tracks[0].title)
+        assertEquals("Ninho", m3uDraft.tracks[0].artist)
+        assertEquals(198, m3uDraft.tracks[0].durationSeconds)
+
+        val pl = LocalPlaylist(
+            id = "pl1",
+            title = "Nuit Bleue",
+            tracks = listOf(Track(id = "v1", title = "Vibe", artist = "SCH", durationSeconds = 190))
+        )
+        val liked = listOf(Track(id = "v2", title = "Feu", artist = "PLK", durationSeconds = 175))
+        val encodedJson = PlaylistExporter.encodeJson(listOf(pl), liked)
+        val decodedJsonDrafts = PlaylistTransferParser.parseJSON(encodedJson, "Export")
+        assertTrue(decodedJsonDrafts.any { it.name == "Nuit Bleue" && it.tracks.firstOrNull()?.title == "Vibe" })
+        assertTrue(decodedJsonDrafts.any { it.tracks.any { tr -> tr.title == "Feu" } })
+
+        val encodedM3u = PlaylistExporter.encodeM3U(listOf(pl), liked)
+        assertTrue(encodedM3u.contains("#EXTINF:190,SCH - Vibe"))
+    }
+
+    @Test
+    fun playlistLinkImporterDetectsProvidersAndDurations() {
+        val sp = PlaylistLinkImporter.detectProviderAndId("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc")
+        assertNotNull(sp)
+        assertEquals(PlaylistProvider.SPOTIFY, sp!!.first)
+        assertEquals("37i9dQZF1DXcBWIGoYBM5M", sp.second)
+
+        val dz = PlaylistLinkImporter.detectProviderAndId("https://www.deezer.com/fr/playlist/123456789")
+        assertNotNull(dz)
+        assertEquals(PlaylistProvider.DEEZER, dz!!.first)
+        assertEquals("123456789", dz.second)
+
+        val am = PlaylistLinkImporter.detectProviderAndId("https://music.apple.com/fr/playlist/top-100/pl.u-12345")
+        assertNotNull(am)
+        assertEquals(PlaylistProvider.APPLE_MUSIC, am!!.first)
+
+        assertEquals(204, PlaylistLinkImporter.parseIsoDuration("PT3M24S"))
+        assertEquals(3725, PlaylistLinkImporter.parseIsoDuration("PT1H2M5S"))
     }
 }

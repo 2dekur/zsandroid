@@ -3,7 +3,10 @@ package app.zsound.android
 import android.app.Application
 import app.zsound.android.data.LibraryRepository
 import app.zsound.android.data.OfflineRepository
+import app.zsound.android.data.ReleaseRadarRepository
+import app.zsound.android.data.YouTubeClient
 import app.zsound.android.player.PlayerController
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -14,14 +17,26 @@ class ZsoundApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var offlineRepository: OfflineRepository
         private set
+    lateinit var releaseRadarRepository: ReleaseRadarRepository
+        private set
     lateinit var playerController: PlayerController
         private set
 
     override fun onCreate() {
         super.onCreate()
+        YouTubeClient.initCache(cacheDir)
         libraryRepository = LibraryRepository(this)
         offlineRepository = OfflineRepository(this)
+        releaseRadarRepository = ReleaseRadarRepository(this)
         playerController = PlayerController(this, libraryRepository, offlineRepository)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            Coil.imageLoader(this).memoryCache?.clear()
+            YouTubeClient.clearMemoryCaches()
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

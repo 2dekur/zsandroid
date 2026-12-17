@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowCircleDown
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -68,6 +69,7 @@ fun LibraryScreen(
     palette: ZSPalette,
     onFilterChange: (LibraryFilter) -> Unit,
     onCreatePlaylist: () -> Unit,
+    onImportPlaylist: () -> Unit,
     onOpenDownloads: () -> Unit,
     onPlayOfflineTrack: (Track, Int) -> Unit,
     onDownloadTrack: (Track) -> Unit,
@@ -100,6 +102,16 @@ fun LibraryScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(
+                onClick = onImportPlaylist,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(palette.cardFillStrong)
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = "Importer une playlist", tint = palette.accentLight)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             IconButton(
                 onClick = onCreatePlaylist,
                 modifier = Modifier

@@ -49,6 +49,7 @@ import app.zsound.android.ui.components.FloatingGlassTabBar
 import app.zsound.android.ui.components.FloatingMiniPlayer
 import app.zsound.android.ui.components.OfflineModeBanner
 import app.zsound.android.ui.components.OfflineUiSnapshot
+import app.zsound.android.ui.components.PlaylistTransferSheet
 import app.zsound.android.ui.components.ToastBanner
 import app.zsound.android.ui.components.TrackActionsBottomSheet
 import app.zsound.android.ui.screens.ArtistDetailScreen
@@ -59,6 +60,7 @@ import app.zsound.android.ui.screens.LibraryScreen
 import app.zsound.android.ui.screens.LocalTracksDetailScreen
 import app.zsound.android.ui.screens.MixDetailScreen
 import app.zsound.android.ui.screens.MoodDetailScreen
+import app.zsound.android.ui.screens.ReleaseRadarScreen
 import app.zsound.android.ui.screens.SearchScreen
 import app.zsound.android.ui.screens.SettingsScreen
 import app.zsound.android.ui.theme.ZSPalette
@@ -117,6 +119,8 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
     val showPlaylistCreator by vm.showCreatePlaylistModal.collectAsState()
     val lyrics by vm.lyrics.collectAsState()
     val lyricsLoading by vm.lyricsLoading.collectAsState()
+    val releaseRadarState by vm.releaseRadarState.collectAsState()
+    val importState by vm.importState.collectAsState()
 
     val palette = ZSPalette.forMode(prefs.themeMode)
     val likedIds = library.likes.mapTo(HashSet()) { it.id }
@@ -198,7 +202,9 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         artistId = currentDest.artistId,
                         initialName = currentDest.name,
                         isSaved = vm.repo.isSaved(currentDest.artistId),
+                        listenCount = vm.repo.artistListenCount(currentDest.name, currentDest.artistId),
                         likedIds = likedIds,
+                        libraryTracks = remember(library.likes, library.recents) { library.likes + library.recents },
                         currentTrackId = playerState.current?.id,
                         offlineUi = offlineUi,
                         bottomPadding = bottomClearance,
@@ -211,8 +217,25 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onPlayTracks = { list, idx, src, shuf ->
                             vm.player.playList(list, idx, PlaySource(src, CollectionKind.ARTIST, currentDest.artistId), shuf)
                         },
+                        onStartArtistMix = { seed, combined, title ->
+                            if (combined.size >= 6) {
+                                vm.player.playList(combined, 0, PlaySource(title, CollectionKind.MIX, currentDest.artistId), true)
+                            } else {
+                                vm.player.playMix(seed, title)
+                            }
+                        },
                         onTrackMore = { vm.openTrackActions(it) },
-                        onOpenCollection = { vm.openCollection(it) }
+                        onOpenCollection = { vm.openCollection(it) },
+                        onOpenArtistCredit = { vm.openArtistCredit(it) }
+                    )
+                    NavDestination.ReleaseRadar -> ReleaseRadarScreen(
+                        radarState = releaseRadarState,
+                        bottomPadding = bottomClearance,
+                        palette = palette,
+                        onBack = { vm.popDestination() },
+                        onRefresh = { vm.refreshReleaseRadar(force = true) },
+                        onOpenCollection = { vm.openCollection(it) },
+                        onOpenArtist = { id, name -> vm.openArtist(id, name) }
                     )
                     NavDestination.LikedTracksDetail -> LocalTracksDetailScreen(
                         title = "Titres likés",
@@ -314,6 +337,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         homeState = homeState,
                         library = library,
                         zsMixes = vm.repo.zsMixes(),
+                        releaseRadarState = releaseRadarState,
                         currentTrackId = playerState.current?.id,
                         offlineMode = prefs.offlineMode,
                         offlineTracks = offlineTracks,
@@ -323,6 +347,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onRefresh = { vm.loadHome(forceRefresh = true) },
                         onDisableOffline = { vm.setOfflineMode(false) },
                         onOpenDownloads = { vm.openDownloads() },
+                        onOpenReleaseRadar = { vm.pushDestination(NavDestination.ReleaseRadar) },
                         onPlayTrack = { track, list, src ->
                             val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                             vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.SHELF))
@@ -355,6 +380,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                             val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                             vm.player.playList(list.ifEmpty { listOf(track) }, idx, PlaySource(src, CollectionKind.SEARCH))
                         },
+                        onPlayTopHit = { col, songs -> vm.playTopSearchHit(col, songs) },
                         onTrackMore = { vm.openTrackActions(it) },
                         onOpenCollection = { item, fromSearch -> vm.openCollection(item, fromSearch) },
                         onOpenMood = { vm.pushDestination(NavDestination.MoodDetail(it)) }
@@ -371,6 +397,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         palette = palette,
                         onFilterChange = { vm.setLibraryFilter(it) },
                         onCreatePlaylist = { vm.openPlaylistCreator(null) },
+                        onImportPlaylist = { vm.openImportSheet() },
                         onOpenDownloads = { vm.pushDestination(NavDestination.DownloadsDetail) },
                         onPlayOfflineTrack = { _, idx ->
                             vm.player.playList(offlineTracks, idx, PlaySource("Téléchargements", CollectionKind.DOWNLOADS, "downloads"))
@@ -401,6 +428,10 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onAutoplayChange = { vm.setAutoplay(it) },
                         onCrossfadeChange = { vm.setCrossfade(it) },
                         onSpeedChange = { vm.setPlaybackSpeed(it) },
+                        onFridayRadarNotifChange = { vm.setFridayRadarNotifications(it) },
+                        onOpenImportSheet = { vm.openImportSheet() },
+                        onExportJson = { vm.exportPlaylistsAndShare(context, asJson = true) },
+                        onExportM3u = { vm.exportPlaylistsAndShare(context, asJson = false) },
                         onCheckUpdates = { vm.checkForUpdates() },
                         onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
                     )
@@ -534,6 +565,27 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                 palette = palette,
                 onConfirm = { title -> vm.createPlaylist(title) },
                 onDismiss = { vm.dismissPlaylistCreator() }
+            )
+        }
+
+        if (importState.isOpen) {
+            PlaylistTransferSheet(
+                state = importState,
+                palette = palette,
+                onStartLinkImport = { vm.startLinkImport(it) },
+                onStartFileImport = { name, content -> vm.startFileImport(name, content) },
+                onCancelImport = { vm.cancelImport() },
+                onResetReport = { vm.resetImportReport() },
+                onOpenImportedPlaylist = { id ->
+                    vm.dismissImportSheet()
+                    vm.selectTab(RootTab.LIBRARY)
+                    vm.pushDestination(NavDestination.LocalPlaylistDetail(id))
+                },
+                onSearchMissingTrack = { query ->
+                    vm.dismissImportSheet()
+                    vm.searchPrefilled(query)
+                },
+                onDismiss = { vm.dismissImportSheet() }
             )
         }
     }

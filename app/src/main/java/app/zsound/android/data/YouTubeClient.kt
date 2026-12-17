@@ -24,13 +24,18 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object YouTubeClient {
@@ -50,6 +55,34 @@ object YouTubeClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     @Volatile
     private var cachedVisitor: String? = null
+
+    @Serializable
+    private data class DiskArtistEnvelope(val savedAtMs: Long, val page: ArtistPage)
+
+    private data class CachedEntry<T>(val value: T, val expiresAtMs: Long)
+
+    private val searchMemCache = ConcurrentHashMap<String, CachedEntry<SearchResults>>()
+    private val artistMemCache = ConcurrentHashMap<String, CachedEntry<ArtistPage>>()
+    private val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    @Volatile
+    private var artistDiskDir: File? = null
+
+    fun initCache(cacheRoot: File) {
+        val dir = File(cacheRoot, "zs_artist_cache")
+        if (!dir.exists()) dir.mkdirs()
+        artistDiskDir = dir
+    }
+
+    fun clearMemoryCaches() {
+        searchMemCache.clear()
+        artistMemCache.clear()
+    }
+
+    private fun artistDiskFile(id: String): File? {
+        val dir = artistDiskDir ?: return null
+        val safe = id.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("")
+        return File(dir, "$safe.json")
+    }
 
     private fun webContext(): JSONObject = JSONObject().apply {
         put("client", JSONObject().apply {
@@ -208,6 +241,10 @@ object YouTubeClient {
     }
 
     suspend fun searchAll(query: String): SearchResults = coroutineScope {
+        val cacheKey = query.trim().lowercase()
+        val now = System.currentTimeMillis()
+        searchMemCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { return@coroutineScope it.value }
+
         val songsDeferred = async { runCatching { search(query) }.getOrNull() }
         val unfilteredDeferred = async {
             runCatching {
@@ -228,13 +265,16 @@ object YouTubeClient {
         val parsed = unfiltered?.let { parseSearchAllJson(it) }
             ?: SearchResults(null, emptyList(), emptyList(), emptyList(), emptyList())
         val finalSongs = if (songs.isNotEmpty()) songs else parsed.songs
-        SearchResults(
+        val res = SearchResults(
             top = parsed.top,
             songs = finalSongs,
             artists = parsed.artists,
             albums = parsed.albums,
             playlists = parsed.playlists
         )
+        if (searchMemCache.size > 80) searchMemCache.clear()
+        searchMemCache[cacheKey] = CachedEntry(res, now + 10 * 60_000L)
+        res
     }
 
     fun parseSearchJson(node: Any?): List<Track> {
@@ -484,6 +524,16 @@ object YouTubeClient {
     }
 
     suspend fun artist(id: String): ArtistPage? {
+        val now = System.currentTimeMillis()
+        artistMemCache[id]?.takeIf { it.expiresAtMs > now }?.let { return it.value }
+        artistDiskFile(id)?.takeIf { it.exists() && it.length() > 2 }?.let { file ->
+            val env = runCatching { codec.decodeFromString<DiskArtistEnvelope>(file.readText()) }.getOrNull()
+            if (env != null && (now - env.savedAtMs) < 30 * 60_000L) {
+                artistMemCache[id] = CachedEntry(env.page, env.savedAtMs + 30 * 60_000L)
+                return env.page
+            }
+        }
+
         val body = JSONObject().apply {
             put("context", webContext())
             put("browseId", id)
@@ -508,7 +558,13 @@ object YouTubeClient {
             }
             parseShelf(sec.optJSONObject("musicCarouselShelfRenderer"))?.let(shelves::add)
         }
-        return ArtistPage(id, name, sub, thumb, null, null, topSongs, shelves)
+        val page = ArtistPage(id, name, sub, thumb, null, null, topSongs, shelves)
+        if (artistMemCache.size > 80) artistMemCache.clear()
+        artistMemCache[id] = CachedEntry(page, now + 30 * 60_000L)
+        artistDiskFile(id)?.let { file ->
+            runCatching { file.writeText(codec.encodeToString(DiskArtistEnvelope(now, page))) }
+        }
+        return page
     }
 
     suspend fun radio(videoId: String, playlistId: String? = null): List<Track> {
