@@ -381,7 +381,7 @@ fun TrackCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DownloadDone,
+                        imageVector = Icons.Rounded.ArrowDownward,
                         contentDescription = "Hors-ligne",
                         tint = palette.accentLight,
                         modifier = Modifier.size(13.dp)
