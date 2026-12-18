@@ -76,7 +76,8 @@ data class UserPrefs(
     val eqEnabled: Boolean = false,
     val eqPreset: EQPreset = EQPreset.FLAT,
     val eqBands: List<Double> = EQPreset.FLAT.bands,
-    val bassBoostDb: Double = 0.0
+    val bassBoostDb: Double = 0.0,
+    val audioCacheMaxMb: Int = 500
 )
 
 class LibraryRepository(private val context: Context) {
@@ -110,6 +111,7 @@ class LibraryRepository(private val context: Context) {
         val EQ_PRESET = stringPreferencesKey("zs.eqPreset")
         val EQ_BANDS = stringPreferencesKey("zs.eqBands")
         val BASS_BOOST = doublePreferencesKey("zs.bassBoost")
+        val AUDIO_CACHE_MB = androidx.datastore.preferences.core.intPreferencesKey("zs.audioCacheMaxMb")
     }
 
     init {
@@ -132,7 +134,8 @@ class LibraryRepository(private val context: Context) {
                 eqEnabled = map[Keys.EQ_ENABLED] ?: false,
                 eqPreset = map[Keys.EQ_PRESET]?.let { runCatching { EQPreset.valueOf(it) }.getOrNull() } ?: EQPreset.FLAT,
                 eqBands = map[Keys.EQ_BANDS]?.split(",")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 6 } ?: EQPreset.FLAT.bands,
-                bassBoostDb = map[Keys.BASS_BOOST] ?: 0.0
+                bassBoostDb = map[Keys.BASS_BOOST] ?: 0.0,
+                audioCacheMaxMb = map[Keys.AUDIO_CACHE_MB] ?: 500
             )
         }
     }
@@ -187,6 +190,7 @@ class LibraryRepository(private val context: Context) {
                         p[Keys.EQ_PRESET] = next.eqPreset.name
                         p[Keys.EQ_BANDS] = next.eqBands.joinToString(",")
                         p[Keys.BASS_BOOST] = next.bassBoostDb
+                        p[Keys.AUDIO_CACHE_MB] = next.audioCacheMaxMb
                     }
                 }
             }

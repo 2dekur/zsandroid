@@ -120,6 +120,7 @@ private fun ZsoundAppRoot(
     val library by vm.libraryState.collectAsState()
     val playerState by vm.playerState.collectAsState()
     val outputDevice by vm.outputDevice.collectAsState()
+    val availableOutputs by vm.availableOutputs.collectAsState()
     val selectedTab by vm.selectedTab.collectAsState()
     val tabStacks by vm.tabStacks.collectAsState()
     val fullPlayerOpen by vm.fullPlayerOpen.collectAsState()
@@ -449,6 +450,8 @@ private fun ZsoundAppRoot(
                         onOfflineModeChange = { vm.setOfflineMode(it) },
                         onOpenDownloads = { vm.openDownloads() },
                         onDeleteAllOffline = { vm.deleteAllOffline() },
+                        onAudioCacheCapChange = { vm.setAudioCacheMaxMb(it) },
+                        onClearAudioCache = { vm.clearAudioCache() },
                         onNormalizeChange = { vm.setNormalizeVolume(it) },
                         onAutoplayChange = { vm.setAutoplay(it) },
                         onCrossfadeChange = { vm.setCrossfade(it) },
@@ -537,12 +540,14 @@ private fun ZsoundAppRoot(
                     state = playerState,
                     clockState = vm.clockState,
                     outputDevice = outputDevice,
+                    availableOutputs = availableOutputs,
                     isLiked = likedIds.contains(track.id),
                     likedIds = likedIds,
                     offlineUi = offlineUi,
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
                     playbackSpeed = prefs.playbackSpeed.toFloat(),
+                    currentQuality = prefs.wifiQuality,
                     palette = palette,
                     onClose = { vm.closeFullPlayer() },
                     onArtistsClick = { vm.onFullPlayerArtistsTapped(it) },
@@ -557,7 +562,13 @@ private fun ZsoundAppRoot(
                     onToggleShuffle = { vm.player.toggleShuffle() },
                     onCycleRepeat = { vm.player.cycleRepeat() },
                     onSelectSpeed = { vm.setPlaybackSpeed(it) },
+                    onSelectQuality = {
+                        vm.setWifiQuality(it)
+                        vm.player.showToast("Qualité : ${it.title}")
+                    },
                     onOpenOutputSwitcher = { vm.openOutputSwitcher() },
+                    onOpenBluetoothSettings = { vm.openBluetoothSettings() },
+                    onSelectOutputDevice = { vm.selectOutputDevice(it) },
                     onSelectQueueIndex = { idx -> vm.player.playAt(idx, autoplay = true) },
                     onMoreTrack = { vm.openTrackActions(it) }
                 )

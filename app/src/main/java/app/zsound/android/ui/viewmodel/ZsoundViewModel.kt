@@ -179,6 +179,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     val playerState: StateFlow<PlayerUiState> = player.state
     val clockState: StateFlow<PlaybackClockState> = player.clock
     val outputDevice: StateFlow<AudioOutputInfo> = player.outputDevice
+    val availableOutputs: StateFlow<List<app.zsound.android.player.AudioOutputDeviceOption>> = player.availableOutputs
     val offlineEntries: StateFlow<List<OfflineTrackEntry>> = offline.entries
     val offlineProgress: StateFlow<Map<String, Float>> = offline.activeProgress
     val offlineBytes: StateFlow<Long> = offline.totalBytes
@@ -956,6 +957,32 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openOutputSwitcher() {
         player.openOutputSwitcher()
+    }
+
+    fun openBluetoothSettings() {
+        player.openBluetoothSettings()
+    }
+
+    fun selectOutputDevice(deviceId: Int) {
+        player.selectOutputDevice(deviceId)
+    }
+
+    fun setAudioCacheMaxMb(maxMb: Int) {
+        repo.updatePrefs { it.copy(audioCacheMaxMb = maxMb) }
+        app.zsound.android.data.AudioDiskCache.updateMaxSizeMb(getApplication(), maxMb)
+    }
+
+    fun clearAudioCache() {
+        player.clearStreamCache()
+        player.showToast("Cache audio vidé")
+    }
+
+    fun prewarmTracks(tracks: List<Track>, limit: Int = 3) {
+        player.prewarmTracks(tracks, limit)
+    }
+
+    fun prewarmTouchDown(track: Track) {
+        player.prewarmTouchDown(track)
     }
 
     fun setOfflineMode(enabled: Boolean) {

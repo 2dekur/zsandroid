@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.6"
+            VER="0.0.8"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,9 +75,10 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)
-            - Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties
-            - Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible
-            - Inclut également les nouveautés précédentes : Liquid Glass sombre OLED, Sorties du vendredi vérifiées, moteur audio `bestaudio`, filtrage clips/doublons, égaliseur automatique et sauvegarde `.zsound`
+            - Préchargement « 0 chargement » et lecture instantanée : `DefaultLoadControl` ultra-réactif (350 ms / 1000 ms), pré-résolution des 3 titres suivants + titre précédent, pré-caching des premiers 1,5 Mo sur disque et secours rapide en réseau faible
+            - Cache audio disque LRU Media3 configurable (250 Mo / 500 Mo / 1 Go dans Réglages) : replays et retours instantanés sans consommation data et rafraîchissement silencieux des URLs avant expiration
+            - Fondu enchaîné (crossfade) corrigé et actif dans tous les modes de qualité avec écouteur `standbyListener` dédié et transition fluide à puissance égale
+            - Nouveau lecteur plein écran respirable et harmonieux : fond ambiant adaptatif fondu vers le noir pur AMOLED, sélecteur de qualité interactif et feuille Sortie audio fonctionnelle (périphériques connectés, sélecteur système et paramètres Bluetooth)
+            - Inclut également tous les correctifs précédents (déduplication stricte des avatars multi-artistes, Liquid Glass sombre OLED, Sorties du vendredi vérifiées, égaliseur automatique et sauvegarde `.zsound`)
           files: Zsound-android.apk
           make_latest: true

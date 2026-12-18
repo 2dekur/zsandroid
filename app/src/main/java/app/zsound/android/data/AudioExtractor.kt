@@ -125,6 +125,7 @@ object ZsoundAudioExtractor {
         )
     )
 
+    const val REFRESH_MARGIN_MS = 10 * 60_000L
     private const val MAX_CACHE_ENTRIES = 200
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val httpClient = OkHttpClient.Builder()
@@ -136,9 +137,90 @@ object ZsoundAudioExtractor {
     private val metadataCache = ConcurrentHashMap<String, TrackMetadataSnapshot>()
     private val upgradedIds = ConcurrentHashMap<String, String>()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ResolvedStream>>()
+    private val diskCodec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val refreshScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var diskCacheFile: java.io.File? = null
 
     @Volatile
     private var visitorData: String? = null
+
+    @kotlinx.serialization.Serializable
+    private data class DiskFormat(
+        val itag: Int,
+        val url: String,
+        val codec: String,
+        val kbps: Int,
+        val sampleRate: Int,
+        val contentLength: Long,
+        val isHLS: Boolean,
+        val userAgent: String = "",
+        val durationSeconds: Double? = null,
+        val bitDepth: Int? = null
+    )
+
+    @kotlinx.serialization.Serializable
+    private data class DiskStream(
+        val formats: List<DiskFormat>,
+        val loudnessDb: Double? = null,
+        val expiresAtMs: Long,
+        val durationSeconds: Double? = null
+    )
+
+    fun initDiskCache(cacheDir: java.io.File) {
+        val file = java.io.File(cacheDir, "zs_stream_urls.json")
+        diskCacheFile = file
+        runCatching {
+            if (!file.exists()) return
+            val now = System.currentTimeMillis()
+            val map = diskCodec.decodeFromString<Map<String, DiskStream>>(file.readText())
+            for ((k, v) in map) {
+                if (v.expiresAtMs > now && v.formats.isNotEmpty()) {
+                    streamCache[k] = ResolvedStream(
+                        formats = v.formats.map { f ->
+                            AudioFormat(
+                                f.itag, f.url, f.codec, f.kbps, f.sampleRate,
+                                f.contentLength, f.isHLS, f.userAgent, f.durationSeconds, f.bitDepth
+                            )
+                        },
+                        loudnessDb = v.loudnessDb,
+                        expiresAtMs = v.expiresAtMs,
+                        durationSeconds = v.durationSeconds
+                    )
+                }
+            }
+        }
+    }
+
+    private fun saveDiskCacheAsync() {
+        val file = diskCacheFile ?: return
+        val now = System.currentTimeMillis()
+        val snapshot = streamCache.entries
+            .filter { it.value.expiresAtMs > now }
+            .sortedByDescending { it.value.expiresAtMs }
+            .take(150)
+            .associate { (k, s) ->
+                k to DiskStream(
+                    formats = s.formats.map { f ->
+                        DiskFormat(
+                            f.itag, f.url, f.codec, f.kbps, f.sampleRate,
+                            f.contentLength, f.isHLS, f.userAgent, f.durationSeconds, f.bitDepth
+                        )
+                    },
+                    loudnessDb = s.loudnessDb,
+                    expiresAtMs = s.expiresAtMs,
+                    durationSeconds = s.durationSeconds
+                )
+            }
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).runCatching {
+            refreshScope.launch {
+                runCatching {
+                    file.writeText(diskCodec.encodeToString(kotlinx.serialization.serializer<Map<String, DiskStream>>(), snapshot))
+                }
+            }
+        }
+    }
 
     fun updateVisitorData(value: String?) {
         if (!value.isNullOrBlank()) {
@@ -150,6 +232,7 @@ object ZsoundAudioExtractor {
         streamCache.clear()
         metadataCache.clear()
         upgradedIds.clear()
+        runCatching { diskCacheFile?.delete() }
     }
 
     fun evict(videoId: String) {
@@ -162,8 +245,12 @@ object ZsoundAudioExtractor {
     suspend fun resolve(track: Track, bypassCache: Boolean = false): Pair<ResolvedStream, Boolean> {
         val now = System.currentTimeMillis()
         if (!bypassCache) {
-            streamCache[track.id]?.takeIf { it.expiresAtMs > now }?.let {
-                return it to upgradedIds.containsKey(track.id)
+            streamCache[track.id]?.takeIf { it.expiresAtMs > now }?.let { hit ->
+                if (hit.expiresAtMs - now < REFRESH_MARGIN_MS) {
+                    val refreshId = upgradedIds[track.id] ?: track.id
+                    refreshScope.launch { runCatching { resolve(refreshId, bypassCache = true) } }
+                }
+                return itOrRefresh(hit, upgradedIds.containsKey(track.id))
             }
         }
         var targetId = upgradedIds[track.id] ?: track.id
@@ -194,7 +281,12 @@ object ZsoundAudioExtractor {
     suspend fun resolve(videoId: String, bypassCache: Boolean = false): ResolvedStream = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (!bypassCache) {
-            streamCache[videoId]?.takeIf { it.expiresAtMs > now }?.let { return@withContext it }
+            streamCache[videoId]?.takeIf { it.expiresAtMs > now }?.let { hit ->
+                if (hit.expiresAtMs - now < REFRESH_MARGIN_MS) {
+                    refreshScope.launch { runCatching { resolve(videoId, bypassCache = true) } }
+                }
+                return@withContext hit
+            }
             val existing: Deferred<ResolvedStream>? = inFlight[videoId]
             if (existing != null) return@withContext existing.await()
         }
@@ -227,7 +319,10 @@ object ZsoundAudioExtractor {
             }
         }
         streamCache[key] = stream
+        saveDiskCacheAsync()
     }
+
+    private fun itOrRefresh(stream: ResolvedStream, upgraded: Boolean): Pair<ResolvedStream, Boolean> = stream to upgraded
 
     private fun fetchBestNativeStream(videoId: String): ResolvedStream {
         var best: ResolvedStream? = null
@@ -392,5 +487,14 @@ object ZsoundAudioExtractor {
                 ?: direct.maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
         } ?: formats.first()
         return picked to effective
+    }
+
+    /** Picks a lighter direct format for weak-network fast fallback (> 850 ms stall). */
+    fun pickFastFallbackFormat(resolved: ResolvedStream, excludingItag: Int): AudioFormat? {
+        val light = resolved.formats.filter { !it.isHLS && it.itag != excludingItag && it.kbps <= 140 }
+        return light.firstOrNull { it.itag == 140 }
+            ?: light.firstOrNull { it.itag == 249 }
+            ?: light.firstOrNull { it.itag == 139 }
+            ?: light.minByOrNull { it.kbps }
     }
 }

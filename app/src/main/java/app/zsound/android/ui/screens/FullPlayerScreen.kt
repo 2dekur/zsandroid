@@ -127,12 +127,14 @@ fun FullPlayerScreen(
     state: PlayerUiState,
     clockState: StateFlow<PlaybackClockState>,
     outputDevice: AudioOutputInfo,
+    availableOutputs: List<app.zsound.android.player.AudioOutputDeviceOption>,
     isLiked: Boolean,
     likedIds: Set<String>,
     offlineUi: OfflineUiSnapshot,
     lyrics: LyricsResult?,
     lyricsLoading: Boolean,
     playbackSpeed: Float,
+    currentQuality: app.zsound.android.model.AudioQuality,
     palette: ZSPalette,
     onClose: () -> Unit,
     onArtistsClick: (Track) -> Unit,
@@ -147,17 +149,39 @@ fun FullPlayerScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectQuality: (app.zsound.android.model.AudioQuality) -> Unit,
     onOpenOutputSwitcher: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onSelectOutputDevice: (Int) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoreTrack: (Track) -> Unit
 ) {
     val track = state.current ?: return
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var surfaceTab by remember { mutableStateOf(PlayerSurfaceTab.ARTWORK) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    var showQualityMenu by remember { mutableStateOf(false) }
+    var showOutputSheet by remember { mutableStateOf(false) }
+    var ambientColor by remember { mutableStateOf<Color?>(null) }
+
+    LaunchedEffect(track.id, track.thumbnail) {
+        if (track.thumbnail.isNotBlank()) {
+            app.zsound.android.ui.theme.DominantColorCache.extract(context, track.thumbnail)?.let {
+                ambientColor = it
+            }
+        } else {
+            ambientColor = null
+        }
+    }
+    val animatedGlow by androidx.compose.animation.animateColorAsState(
+        targetValue = ambientColor ?: Color(0xFF1C1C24),
+        animationSpec = tween(450),
+        label = "playerAmbientGlow"
+    )
 
     val dismissOffsetY = remember { Animatable(0f) }
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
@@ -175,11 +199,10 @@ fun FullPlayerScreen(
             .clip(RoundedCornerShape(topStart = dragRadiusDp, topEnd = dragRadiusDp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.28f),
-                        palette.surface,
-                        palette.bg
-                    )
+                    0.0f to animatedGlow.copy(alpha = if (palette.isAmoled) 0.42f else 0.56f),
+                    0.44f to animatedGlow.copy(alpha = if (palette.isAmoled) 0.14f else 0.22f),
+                    0.78f to palette.bg,
+                    1.0f to palette.bg
                 )
             )
             .pointerInput(track.id) {
@@ -221,7 +244,7 @@ fun FullPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -345,7 +368,7 @@ fun FullPlayerScreen(
                     val resolvedNames = track.resolvedArtists.joinToString(" • ") { it.name }.ifBlank { track.artist }
                     Text(
                         text = resolvedNames,
-                        color = palette.accentLight,
+                        color = Color.White.copy(alpha = 0.72f),
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -379,7 +402,7 @@ fun FullPlayerScreen(
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = "Liker",
-                        tint = if (isLiked) palette.accentLight else palette.textPrimary,
+                        tint = if (isLiked) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(27.dp)
                     )
                 }
@@ -394,36 +417,81 @@ fun FullPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                state.streamMeta?.let { meta ->
-                    val isOfflineStream = meta.networkLabel == "Hors-ligne"
+                Box {
+                    val meta = state.streamMeta
+                    val badgeText = when {
+                        meta == null -> "Qualité audio"
+                        meta.networkLabel == "Hors-ligne" -> "Hors-ligne · ${meta.honestBadgeText}"
+                        meta.networkLabel == "Cache local" -> "Instantané · ${meta.honestBadgeText}"
+                        else -> meta.honestBadgeText
+                    }
                     Text(
-                        text = (if (isOfflineStream) "Hors-ligne · " else "") + meta.honestBadgeText,
-                        color = palette.accentLight,
+                        text = badgeText,
+                        color = Color.White.copy(alpha = 0.86f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(palette.accent.copy(alpha = 0.16f))
-                            .border(0.7.dp, palette.accentLight.copy(alpha = 0.28f), CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                            .clickable { showQualityMenu = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                    DropdownMenu(
+                        expanded = showQualityMenu,
+                        onDismissRequest = { showQualityMenu = false },
+                        containerColor = palette.surface
+                    ) {
+                        listOf(
+                            app.zsound.android.model.AudioQuality.ZS,
+                            app.zsound.android.model.AudioQuality.AUTO,
+                            app.zsound.android.model.AudioQuality.NORMAL,
+                            app.zsound.android.model.AudioQuality.LOW
+                        ).forEach { q ->
+                            val active = currentQuality == q
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = q.title,
+                                        color = if (active) Color(0xFF4ADE80) else palette.textPrimary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (active) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xFF4ADE80),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    showQualityMenu = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectQuality(q)
+                                }
+                            )
+                        }
+                    }
                 }
                 Box {
                     val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
                     val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
                     Text(
                         text = label,
-                        color = if (isCustomSpeed) Color.White else palette.textSecondary,
+                        color = if (isCustomSpeed) Color.Black else Color.White.copy(alpha = 0.86f),
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isCustomSpeed) palette.accent else palette.cardFill)
-                            .border(0.7.dp, palette.edge, CircleShape)
+                            .background(if (isCustomSpeed) Color.White else Color.White.copy(alpha = 0.08f))
+                            .border(0.6.dp, if (isCustomSpeed) Color.Transparent else Color.White.copy(alpha = 0.12f), CircleShape)
                             .clickable { showSpeedMenu = true }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                     DropdownMenu(
                         expanded = showSpeedMenu,
@@ -525,32 +593,39 @@ fun FullPlayerScreen(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (outputDevice.isExternal) palette.accent.copy(alpha = 0.20f) else Color(0xFF141418).copy(alpha = 0.86f))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent)
-                                )
-                            )
+                            .background(Color.White.copy(alpha = if (outputDevice.isExternal) 0.12f else 0.08f))
                             .border(
-                                0.8.dp,
-                                if (outputDevice.isExternal) palette.accentLight.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
+                                0.7.dp,
+                                Color.White.copy(alpha = if (outputDevice.isExternal) 0.22f else 0.12f),
                                 CircleShape
                             )
-                            .clickable(onClick = onOpenOutputSwitcher)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showOutputSheet = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (outputDevice.isExternal) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF4ADE80))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         Icon(
                             imageVector = outIcon,
                             contentDescription = "Sortie audio",
-                            tint = if (outputDevice.isExternal) palette.accentLight else palette.textMuted,
+                            tint = if (outputDevice.isExternal) Color.White else Color.White.copy(alpha = 0.76f),
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = outputDevice.name,
-                            color = if (outputDevice.isExternal) palette.accentLight else palette.textMuted,
-                            fontSize = 12.sp,
+                            color = if (outputDevice.isExternal) Color.White else Color.White.copy(alpha = 0.76f),
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -563,6 +638,115 @@ fun FullPlayerScreen(
                         imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = "File d'attente",
                         tint = palette.textMuted
+                    )
+                }
+            }
+        }
+    }
+
+    if (showOutputSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOutputSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.surface,
+            contentColor = palette.textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Sortie audio",
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                availableOutputs.forEach { dev ->
+                    val dIcon = when (dev.kind) {
+                        AudioOutputKind.BLUETOOTH_HEADSET -> Icons.Rounded.BluetoothAudio
+                        AudioOutputKind.HEADPHONES -> Icons.Rounded.Headphones
+                        AudioOutputKind.SPEAKER_BT -> Icons.Rounded.Speaker
+                        AudioOutputKind.USB_DAC -> Icons.Rounded.Usb
+                        AudioOutputKind.CAR -> Icons.Rounded.DirectionsCar
+                        AudioOutputKind.PHONE -> Icons.Rounded.Smartphone
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = if (dev.isActive) 0.12f else 0.05f))
+                            .border(0.7.dp, Color.White.copy(alpha = if (dev.isActive) 0.22f else 0.08f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectOutputDevice(dev.id)
+                                showOutputSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = dIcon,
+                            contentDescription = null,
+                            tint = if (dev.isActive) Color(0xFF4ADE80) else palette.textPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = dev.name,
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = if (dev.isActive) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (dev.isActive) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Actif",
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Sélecteur système",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable {
+                                showOutputSheet = false
+                                onOpenOutputSwitcher()
+                            }
+                            .padding(vertical = 11.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Text(
+                        text = "Bluetooth",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable {
+                                showOutputSheet = false
+                                onOpenBluetoothSettings()
+                            }
+                            .padding(vertical = 11.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }
@@ -861,15 +1045,14 @@ private fun FullPlayerTransportBar(
             }
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(68.dp)
                     .graphicsLayer {
                         scaleX = playScale
                         scaleY = playScale
                     }
                     .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
                     .clip(CircleShape)
-                    .background(palette.textPrimary)
-                    .border(1.5.dp, palette.accentLight.copy(alpha = 0.28f), CircleShape)
+                    .background(Color.White)
                     .clickable(
                         interactionSource = playInteraction,
                         indication = null

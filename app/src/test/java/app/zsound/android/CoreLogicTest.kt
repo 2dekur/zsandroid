@@ -795,4 +795,29 @@ class CoreLogicTest {
         assertEquals("Niska", resolved[1].name)
         assertNull(resolved[1].browseId)
     }
+
+    @Test
+    fun zeroLoadingAudioCacheLruAndFastFallbackWorkCorrectly() {
+        val entries = listOf(
+            app.zsound.android.data.LruCacheEntry("old", 400L, 100L),
+            app.zsound.android.data.LruCacheEntry("mid", 350L, 200L),
+            app.zsound.android.data.LruCacheEntry("new", 300L, 300L)
+        )
+        val (kept, evicted) = app.zsound.android.data.AudioDiskCache.computeLruEvictions(entries, 700L)
+        assertEquals(listOf("new", "mid"), kept.map { it.id })
+        assertEquals(listOf("old"), evicted.map { it.id })
+
+        val stream = ResolvedStream(
+            formats = listOf(
+                AudioFormat(141, "https://example.com/141", "AAC", 256, 48000, 8000L, false),
+                AudioFormat(140, "https://example.com/140", "AAC", 128, 44100, 4000L, false),
+                AudioFormat(249, "https://example.com/249", "Opus", 50, 48000, 1500L, false)
+            ),
+            loudnessDb = -1.0,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L
+        )
+        val fallback = app.zsound.android.data.ZsoundAudioExtractor.pickFastFallbackFormat(stream, excludingItag = 141)
+        assertEquals(140, fallback?.itag)
+        assertEquals(600_000L, app.zsound.android.data.ZsoundAudioExtractor.REFRESH_MARGIN_MS)
+    }
 }

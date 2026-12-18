@@ -26,7 +26,9 @@ class ZsoundApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         YouTubeClient.initCache(cacheDir)
+        app.zsound.android.data.ZsoundAudioExtractor.initDiskCache(cacheDir)
         libraryRepository = LibraryRepository(this)
+        app.zsound.android.data.AudioDiskCache.init(this)
         offlineRepository = OfflineRepository(this)
         releaseRadarRepository = ReleaseRadarRepository(this)
         playerController = PlayerController(this, libraryRepository, offlineRepository)
@@ -38,6 +40,7 @@ class ZsoundApplication : Application(), ImageLoaderFactory {
             Coil.imageLoader(this).memoryCache?.clear()
             YouTubeClient.clearMemoryCaches()
             DominantColorCache.clear()
+            playerController.trimMemory()
         }
     }
 

@@ -85,6 +85,8 @@ fun SettingsScreen(
     onOfflineModeChange: (Boolean) -> Unit,
     onOpenDownloads: () -> Unit,
     onDeleteAllOffline: () -> Unit,
+    onAudioCacheCapChange: (Int) -> Unit = {},
+    onClearAudioCache: () -> Unit = {},
     onNormalizeChange: (Boolean) -> Unit,
     onAutoplayChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
@@ -362,6 +364,62 @@ fun SettingsScreen(
                         Text(
                             text = "Supprimer tous les téléchargements",
                             color = Color(0xFFFF6B6B),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                var audioCacheBytes by remember { mutableStateOf(app.zsound.android.data.AudioDiskCache.totalUsageBytes()) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Cache audio instantané",
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Utilisé : ${formatStorageBytes(audioCacheBytes)} · Replays et retours instantanés",
+                        color = palette.textMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(250 to "250 Mo", 500 to "500 Mo", 1024 to "1 Go").forEach { (mb, label) ->
+                            val active = prefs.audioCacheMaxMb == mb
+                            Text(
+                                text = label,
+                                color = if (active) Color.Black else palette.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (active) Color.White else palette.cardFill)
+                                    .border(0.7.dp, if (active) Color.Transparent else palette.edge, CircleShape)
+                                    .clickable {
+                                        onAudioCacheCapChange(mb)
+                                        audioCacheBytes = app.zsound.android.data.AudioDiskCache.totalUsageBytes()
+                                    }
+                                    .padding(vertical = 8.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onClearAudioCache()
+                            audioCacheBytes = 0L
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Vider le cache audio",
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
