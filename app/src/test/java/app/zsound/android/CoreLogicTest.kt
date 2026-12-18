@@ -22,8 +22,10 @@ import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.OfflineLibraryIndex
 import app.zsound.android.model.OfflineTrackEntry
 import app.zsound.android.model.RecommendationState
+import app.zsound.android.model.ReleaseBadge
 import app.zsound.android.model.ResolvedStream
 import app.zsound.android.model.Shelf
+import app.zsound.android.model.StreamMeta
 import app.zsound.android.model.Track
 import app.zsound.android.model.TrackArtist
 import app.zsound.android.model.ZSEditorial
