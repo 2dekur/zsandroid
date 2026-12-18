@@ -31,6 +31,7 @@ import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.SavedSession
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.AudioVersionFilter
 import app.zsound.android.model.PlaySource
 import app.zsound.android.model.RepeatMode
 import app.zsound.android.model.ResolvedStream
@@ -416,7 +417,7 @@ class PlayerController(
                 return
             }
 
-            val resolved = resolveCached(track.id)
+            val resolved = resolveCached(track)
             if (_state.value.current?.id != track.id) return
             val isCell = isCellular()
             val requested = if (forceNormalQuality) AudioQuality.NORMAL else if (isCell) prefs.cellularQuality else prefs.wifiQuality
@@ -696,7 +697,7 @@ class PlayerController(
                     return@launch
                 }
 
-                val resolved = resolveCached(nextTrack.id)
+                val resolved = resolveCached(nextTrack)
                 if (standbyIndex != nextIdx || standbyTrack?.id != nextTrack.id) return@launch
                 val isCell = isCellular()
                 val req = if (isCell) prefs.cellularQuality else prefs.wifiQuality
@@ -740,7 +741,7 @@ class PlayerController(
             if (thumb.isNotEmpty()) {
                 imageLoader.enqueue(ImageRequest.Builder(context).data(thumb).build())
             }
-            scope.launch { runCatching { resolveCached(t.id) } }
+            scope.launch { runCatching { resolveCached(t) } }
         }
     }
 
@@ -899,6 +900,20 @@ class PlayerController(
 
     private fun applyVolume(loudnessDb: Double?) {
         if (!isCrossfading) activePlayer.volume = gainFor(loudnessDb)
+    }
+
+    private suspend fun resolveCached(track: Track): ResolvedStream {
+        val now = System.currentTimeMillis()
+        streamCache[track.id]?.takeIf { it.expiresAtMs > now }?.let { return it }
+        var targetId = track.id
+        if (AudioVersionFilter.isExplicitClip(track)) {
+            YouTubeClient.findStudioVersion(track)?.let { upgraded -> targetId = upgraded.id }
+        }
+        val res = resolveCached(targetId)
+        if (targetId != track.id) {
+            streamCache[track.id] = res
+        }
+        return res
     }
 
     private suspend fun resolveCached(videoId: String): ResolvedStream {

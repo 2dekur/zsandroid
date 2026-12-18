@@ -109,7 +109,8 @@ class ReleaseRadarRepository(context: Context) {
 
         val now = System.currentTimeMillis()
         val collected = coroutineScope {
-            targets.map { (artistId, artistName) ->
+            val globalNewDeferred = async { runCatching { YouTubeClient.newReleases() }.getOrDefault(emptyList()) }
+            val perArtist = targets.map { (artistId, artistName) ->
                 async {
                     val pageDeferred = async { runCatching { YouTubeClient.artist(artistId, forceRefresh = force) }.getOrNull() }
                     val hintsDeferred = async { fetchItunesHints(artistName) }
@@ -179,7 +180,33 @@ class ReleaseRadarRepository(context: Context) {
                     }
                     out
                 }
-            }.awaitAll().flatten()
+            }.awaitAll().flatten().toMutableList()
+            val globalDrops = globalNewDeferred.await()
+            val curYr = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.YEAR)
+            for (col in globalDrops) {
+                val subFolded = normalizeTitle(col.subtitle)
+                val target = targets.firstOrNull { (_, tName) ->
+                    val tn = normalizeTitle(tName)
+                    tn.isNotEmpty() && subFolded.contains(tn)
+                }
+                if (target != null) {
+                    val yr = DiscographyHelper.extractYear("${col.title} ${col.subtitle}") ?: curYr
+                    perArtist.add(
+                        ReleaseRadarItem(
+                            id = col.id,
+                            collection = col,
+                            artistName = target.second,
+                            artistId = target.first,
+                            releaseYear = yr,
+                            releaseDateMs = now,
+                            releaseType = DiscographyHelper.releaseTypeLabel(col),
+                            badge = ReleaseBadge.TODAY,
+                            sortScore = (now / 1000L - 1800L).toInt()
+                        )
+                    )
+                }
+            }
+            perArtist
         }
 
         val seenCol = HashSet<String>()

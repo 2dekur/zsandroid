@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.1"
+            VER="0.0.7.2"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,9 +75,9 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Radar des sorties corrigé : tri chronologique strict par date décroissante, fenêtre fraîcheur 30 jours (sans vieux albums), label unique (`Single` / `EP` / `Album`) + date relative (`Aujourd'hui`, `Il y a 2 j`...), vrais feats inclus et pull-to-refresh réel sans cache
-            - Actions rapides dans le Radar : bouton Play direct et menu « ... » discret à la place de la silhouette
-            - Page Single / Album façon Spotify (thème OLED Zsound) : dégradé ambiant extrait de la couleur dominante de la pochette vers `#000000`, titres et métadonnées alignés à gauche, mini-avatars empilés + artistes en feat cliquables et badge « Aujourd'hui · Dernière sortie »
-            - Lisibilité & optimisation : fond du mini-lecteur et de la barre de navigation plus opaque, cache couleur dominante nettoyé en arrière-plan et affichage complet des artistes crédités dans le lecteur
+            - Recherche & catalogue complets façon Spotify : prise en compte du « Meilleur résultat » Titre, expansion automatique des nouveaux Singles/Albums et recherche de secours sur les titres Art Track « - Topic » pour retrouver toutes les dernières sorties dès le jour J
+            - Version studio audio prioritaire : détection native des clips officiels (`OMV`) vs pistes studio (`ATV`), filtrage automatique des clips dans la recherche et bascule transparente vers la version son studio à la lecture
+            - Flux des sorties enrichi : intégration directe des sorties officielles de la semaine dans l'Accueil et le Radar des sorties
+            - Résolution audio multi-clients renforcée pour garantir la disponibilité des titres les plus récents
           files: Zsound-android.apk
           make_latest: true

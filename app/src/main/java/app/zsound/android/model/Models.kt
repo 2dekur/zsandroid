@@ -141,7 +141,8 @@ data class Track(
     val album: String = "",
     val albumId: String? = null,
     val seconds: Int = 0,
-    val thumbnail: String = ""
+    val thumbnail: String = "",
+    val isMusicVideo: Boolean = false
 ) {
     val resolvedArtists: List<TrackArtist>
         get() {
@@ -161,6 +162,111 @@ data class Track(
             val titleFeats = ArtistParser.extractFeaturedArtists(title).map { TrackArtist(name = it, browseId = null) }
             return ArtistParser.merge(primary, titleFeats)
         }
+}
+
+object AudioVersionFilter {
+    private val clipPatterns = listOf(
+        "clip officiel", "official music video", "official video", "vidéo officielle", "video officiel",
+        "videoclip", "music video", "(clip)", "[clip]", "| clip", " - clip", "(mv)", "[mv]", " m/v",
+        "lyric video", "lyrics video", "visualizer", "colors show", "live at", "en concert",
+        "live session", "concert complet"
+    )
+
+    private val stripRegex = Regex(
+        "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?\\s+video|visualizer)(?:\\s*(?:\\)|\\]))?",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun queryWantsVideo(query: String?): Boolean {
+        val q = query?.lowercase(Locale.ROOT)?.trim() ?: return false
+        return q.contains("clip") || q.contains("video") || q.contains("vidéo") ||
+            q.contains("live") || q.contains("concert")
+    }
+
+    private fun foldAscii(raw: String): String =
+        java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
+
+    fun isClipTitle(title: String): Boolean {
+        val low = foldAscii(title)
+        val hasAudioTag = low.contains("official audio") || low.contains("audio officiel")
+        for (pat in clipPatterns) {
+            if (low.contains(foldAscii(pat))) return true
+        }
+        if (!hasAudioTag && (low.endsWith(" clip") || low.endsWith(" (video)") || low.endsWith(" [video]"))) {
+            return true
+        }
+        return false
+    }
+
+    fun cleanTitle(title: String): String =
+        stripRegex.replace(title, "")
+            .replace("  ", " ")
+            .trim { it.isWhitespace() || it == '-' || it == '|' }
+
+    fun normalizedBaseKey(title: String, artist: String): String {
+        val cleanT = foldAscii(cleanTitle(title)).replace(Regex("[^a-z0-9]+"), " ").trim()
+        val firstArtist = ArtistParser.splitArtistNames(artist).firstOrNull() ?: artist
+        val cleanA = foldAscii(firstArtist).replace(Regex("[^a-z0-9]+"), " ").trim()
+        return "$cleanT|$cleanA"
+    }
+
+    fun isExplicitClip(track: Track): Boolean = track.isMusicVideo || isClipTitle(track.title)
+
+    fun studioScore(track: Track, query: String? = null): Int {
+        var score = if (isExplicitClip(track)) -180 else 120
+        if (!track.albumId.isNullOrEmpty() || track.album.isNotEmpty()) score += 35
+        val thumbLow = track.thumbnail.lowercase(Locale.ROOT)
+        if (thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com")) {
+            score += 25
+        } else if (thumbLow.contains("i.ytimg.com")) {
+            score -= 20
+        }
+        if (!query.isNullOrBlank()) {
+            val qNorm = foldAscii(query).trim()
+            val tNorm = foldAscii(cleanTitle(track.title))
+            val aNorm = foldAscii(track.artist)
+            if (tNorm == qNorm) score += 60 else if (tNorm.contains(qNorm) || qNorm.contains(tNorm)) score += 35
+            for (tok in qNorm.split(" ").filter { it.length >= 2 }) {
+                if (tNorm.contains(tok)) score += 12
+                if (aNorm.contains(tok)) score += 14
+            }
+        }
+        return score
+    }
+
+    fun filterAndRankStudio(tracks: List<Track>, query: String? = null): List<Track> {
+        val seenIds = HashSet<String>()
+        data class Entry(val track: Track, val score: Int, val order: Int)
+        val bestByKey = LinkedHashMap<String, Entry>()
+
+        tracks.forEachIndexed { idx, tr ->
+            if (!seenIds.add(tr.id)) return@forEachIndexed
+            val baseKey = normalizedBaseKey(tr.title, tr.artist)
+            val score = studioScore(tr, query)
+            val existing = bestByKey[baseKey]
+            if (existing == null) {
+                bestByKey[baseKey] = Entry(tr, score, idx)
+            } else if (score > existing.score) {
+                bestByKey[baseKey] = Entry(tr, score, existing.order)
+            }
+        }
+
+        val deduped = bestByKey.values.sortedWith { a, b ->
+            val aClip = isExplicitClip(a.track)
+            val bClip = isExplicitClip(b.track)
+            when {
+                aClip != bClip -> if (!aClip) -1 else 1
+                kotlin.math.abs(a.score - b.score) >= 20 -> b.score.compareTo(a.score)
+                else -> a.order.compareTo(b.order)
+            }
+        }.map { it.track }
+
+        if (queryWantsVideo(query)) return deduped
+        val cleanStudio = deduped.filter { !isExplicitClip(it) }
+        return if (cleanStudio.size >= 2) cleanStudio else deduped
+    }
 }
 
 @Immutable

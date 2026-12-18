@@ -12,6 +12,7 @@ import app.zsound.android.model.ArtistPage
 import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.AudioFormat
 import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.AudioVersionFilter
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.DiscographyHelper
@@ -497,5 +498,70 @@ class CoreLogicTest {
         assertFalse(DiscographyHelper.isWithinFreshnessWindow(old2022Ms, 2022, maxDays = 30, nowMs = nowMs))
         assertFalse(DiscographyHelper.isWithinFreshnessWindow(null, 2022, maxDays = 30, nowMs = nowMs))
         assertTrue(DiscographyHelper.isWithinFreshnessWindow(nowMs, 2026, maxDays = 30, nowMs = nowMs))
+    }
+
+    @Test
+    fun audioVersionFilterPrefersStudioOverOfficialClipAndParsesTopSong() {
+        assertTrue(AudioVersionFilter.isClipTitle("Hans Kazan 2.0 (Clip Officiel)"))
+        assertTrue(AudioVersionFilter.isClipTitle("Track (Official Music Video)"))
+        assertFalse(AudioVersionFilter.isClipTitle("Hans Kazan 2.0 (Official Audio)"))
+        assertEquals("Hans Kazan 2.0", AudioVersionFilter.cleanTitle("Hans Kazan 2.0 (Clip Officiel)"))
+
+        val clip = Track(
+            id = "clip1",
+            title = "Hans Kazan 2.0 (Clip Officiel)",
+            artist = "Dopebwoy",
+            thumbnail = "https://i.ytimg.com/vi/clip1/hqdefault.jpg",
+            isMusicVideo = true
+        )
+        val studio = Track(
+            id = "atv1",
+            title = "Hans Kazan 2.0",
+            artist = "Dopebwoy",
+            album = "Hans Kazan 2.0",
+            albumId = "MPREs1",
+            thumbnail = "https://lh3.googleusercontent.com/art1=w544-h544",
+            isMusicVideo = false
+        )
+        val ranked = AudioVersionFilter.filterAndRankStudio(listOf(clip, studio), "Hans Kazan 2.0")
+        assertEquals(listOf("atv1"), ranked.map { it.id })
+
+        val cardSongJson = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicCardShelfRenderer": {
+                              "title": {
+                                "runs": [{
+                                  "text": "Nouveau Son",
+                                  "navigationEndpoint": {
+                                    "watchEndpoint": {
+                                      "videoId": "newVid99",
+                                      "watchEndpointMusicSupportedConfigs": {
+                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                      }
+                                    }
+                                  }
+                                }]
+                              },
+                              "subtitle": { "runs": [{ "text": "Artiste Test" }] }
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = YouTubeClient.parseSearchAllJson(JSONObject(cardSongJson))
+        assertEquals("newVid99", parsed.songs.firstOrNull()?.id)
+        assertFalse(parsed.songs.first().isMusicVideo)
     }
 }
