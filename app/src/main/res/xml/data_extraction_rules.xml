@@ -5,14 +5,11 @@
         <include domain="file" path="library.backup.json" />
         <include domain="file" path="offline_manifest.json" />
         <include domain="file" path="datastore/zsound_prefs_v1.preferences_pb" />
-        <exclude domain="file" path="offline/" />
-        <exclude domain="file" path="session.json" />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="library.json" />
         <include domain="file" path="library.backup.json" />
         <include domain="file" path="offline_manifest.json" />
         <include domain="file" path="datastore/zsound_prefs_v1.preferences_pb" />
-        <exclude domain="file" path="offline/" />
     </device-transfer>
 </data-extraction-rules>
