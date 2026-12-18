@@ -13,8 +13,8 @@ android {
         applicationId = "app.zsound.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("ZS_VERSION_CODE")?.toIntOrNull()) ?: 14
-        versionName = System.getenv("ZS_VERSION_NAME") ?: "0.0.8"
+        versionCode = (System.getenv("ZS_VERSION_CODE")?.toIntOrNull()) ?: 15
+        versionName = System.getenv("ZS_VERSION_NAME") ?: "0.0.8.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

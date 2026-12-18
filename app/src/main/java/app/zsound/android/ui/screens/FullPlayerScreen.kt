@@ -112,6 +112,7 @@ import app.zsound.android.ui.components.OfflineDownloadButton
 import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.ZSPalette
+import app.zsound.android.ui.theme.darkLiquidGlass
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.flow.StateFlow
@@ -417,64 +418,58 @@ fun FullPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box {
-                    val meta = state.streamMeta
-                    val badgeText = when {
-                        meta == null -> "Qualité audio"
-                        meta.networkLabel == "Hors-ligne" -> "Hors-ligne · ${meta.honestBadgeText}"
-                        meta.networkLabel == "Cache local" -> "Instantané · ${meta.honestBadgeText}"
-                        else -> meta.honestBadgeText
-                    }
-                    Text(
-                        text = badgeText,
-                        color = Color.White.copy(alpha = 0.86f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                            .clickable { showQualityMenu = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                    DropdownMenu(
-                        expanded = showQualityMenu,
-                        onDismissRequest = { showQualityMenu = false },
-                        containerColor = palette.surface
-                    ) {
-                        listOf(
-                            app.zsound.android.model.AudioQuality.ZS,
-                            app.zsound.android.model.AudioQuality.AUTO,
-                            app.zsound.android.model.AudioQuality.NORMAL,
-                            app.zsound.android.model.AudioQuality.LOW
-                        ).forEach { q ->
-                            val active = currentQuality == q
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = q.title,
-                                        color = if (active) Color(0xFF4ADE80) else palette.textPrimary,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = if (active) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = Color(0xFF4ADE80),
-                                            modifier = Modifier.size(18.dp)
+                val meta = state.streamMeta
+                if (meta != null && (meta.effectiveQuality == app.zsound.android.model.AudioQuality.ZS || meta.isLossless)) {
+                    Box {
+                        Text(
+                            text = "✦ ZS Quality",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .darkLiquidGlass(cornerRadius = 999.dp, palette = palette)
+                                .clickable { showQualityMenu = true }
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                        DropdownMenu(
+                            expanded = showQualityMenu,
+                            onDismissRequest = { showQualityMenu = false },
+                            containerColor = palette.surface
+                        ) {
+                            listOf(
+                                app.zsound.android.model.AudioQuality.ZS,
+                                app.zsound.android.model.AudioQuality.AUTO,
+                                app.zsound.android.model.AudioQuality.NORMAL,
+                                app.zsound.android.model.AudioQuality.LOW
+                            ).forEach { q ->
+                                val active = currentQuality == q
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = q.title,
+                                            color = if (active) Color(0xFF4ADE80) else palette.textPrimary,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
                                         )
+                                    },
+                                    trailingIcon = if (active) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = Color(0xFF4ADE80),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        showQualityMenu = false
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectQuality(q)
                                     }
-                                } else null,
-                                onClick = {
-                                    showQualityMenu = false
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectQuality(q)
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -483,13 +478,16 @@ fun FullPlayerScreen(
                     val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
                     Text(
                         text = label,
-                        color = if (isCustomSpeed) Color.Black else Color.White.copy(alpha = 0.86f),
+                        color = if (isCustomSpeed) Color.Black else Color.White.copy(alpha = 0.88f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (isCustomSpeed) Color.White else Color.White.copy(alpha = 0.08f))
-                            .border(0.6.dp, if (isCustomSpeed) Color.Transparent else Color.White.copy(alpha = 0.12f), CircleShape)
+                        modifier = (if (isCustomSpeed) {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        } else {
+                            Modifier.darkLiquidGlass(cornerRadius = 999.dp, palette = palette)
+                        })
                             .clickable { showSpeedMenu = true }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
@@ -592,12 +590,10 @@ fun FullPlayerScreen(
                     }
                     Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (outputDevice.isExternal) 0.12f else 0.08f))
-                            .border(
-                                0.7.dp,
-                                Color.White.copy(alpha = if (outputDevice.isExternal) 0.22f else 0.12f),
-                                CircleShape
+                            .darkLiquidGlass(
+                                cornerRadius = 999.dp,
+                                borderAlpha = if (outputDevice.isExternal) 0.24f else 0.16f,
+                                palette = palette
                             )
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -1071,7 +1071,8 @@ fun LocalTracksDetailScreen(
                             icon = if (isDownloadsScreen) Icons.Rounded.ArrowDownward else Icons.Rounded.Favorite,
                             size = 148.dp,
                             cornerRadius = 20.dp,
-                            iconSize = 48.dp
+                            iconSize = 48.dp,
+                            palette = palette
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                     }

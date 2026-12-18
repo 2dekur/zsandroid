@@ -470,9 +470,10 @@ private fun QuickGridCard(
             .height(54.dp)
             .darkLiquidGlass(
                 cornerRadius = 10.dp,
-                tint = if (isActive) palette.accent else Color(0xFF141418),
-                tintAlpha = if (isActive) 0.28f else 0.86f,
-                borderAlpha = if (isActive) 0.28f else 0.12f
+                tint = if (isActive) palette.accent else null,
+                tintAlpha = if (isActive) 0.34f else null,
+                borderAlpha = if (isActive) 0.30f else 0.16f,
+                palette = palette
             )
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
@@ -515,7 +516,7 @@ private fun ForYouGlassCard(
         Box(
             modifier = Modifier
                 .size(148.dp)
-                .darkLiquidGlass(cornerRadius = 14.dp, tint = Color(0xFF141418), tintAlpha = 0.88f, borderAlpha = 0.12f)
+                .darkLiquidGlass(cornerRadius = 14.dp, palette = palette)
                 .padding(12.dp)
         ) {
             ZsoundLogoMark(size = 20.dp, modifier = Modifier.align(Alignment.TopStart))

@@ -143,15 +143,15 @@ fun LibraryScreen(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Color.White,
-                        selectedLabelColor = Color.Black,
-                        containerColor = Color(0xFF141418).copy(alpha = 0.86f),
+                        selectedContainerColor = if (palette.isAmoled) Color.White else palette.accent,
+                        selectedLabelColor = if (palette.isAmoled) Color.Black else Color.White,
+                        containerColor = if (palette.isAmoled) Color(0xFF1B1B24).copy(alpha = 0.56f) else Color(0xFF1A3570).copy(alpha = 0.50f),
                         labelColor = palette.textMuted
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
-                        borderColor = Color.White.copy(alpha = 0.12f),
+                        borderColor = if (palette.isAmoled) Color.White.copy(alpha = 0.16f) else palette.accentLight.copy(alpha = 0.24f),
                         selectedBorderColor = Color.Transparent
                     ),
                     shape = CircleShape
@@ -180,7 +180,8 @@ fun LibraryScreen(
                             icon = Icons.Rounded.ArrowDownward,
                             size = 54.dp,
                             cornerRadius = 10.dp,
-                            iconSize = 22.dp
+                            iconSize = 22.dp,
+                            palette = palette
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -244,7 +245,8 @@ fun LibraryScreen(
                             icon = Icons.Rounded.Favorite,
                             size = 54.dp,
                             cornerRadius = 10.dp,
-                            iconSize = 22.dp
+                            iconSize = 22.dp,
+                            palette = palette
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
