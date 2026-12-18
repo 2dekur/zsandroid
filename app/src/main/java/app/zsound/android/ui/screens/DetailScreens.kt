@@ -248,13 +248,21 @@ fun CollectionDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val usedAvatarKeys = HashSet<String>().apply {
+                                        val coverKey = ArtistParser.canonicalThumbKey(thumb)
+                                        if (coverKey.isNotEmpty()) add(coverKey)
+                                    }
                                     credits.take(4).forEachIndexed { idx, credit ->
-                                        val savedThumb = librarySaved.firstOrNull {
+                                        val candidateThumb = librarySaved.firstOrNull {
                                             it.kind == CollectionKind.ARTIST && (
                                                 (!credit.browseId.isNullOrBlank() && it.id == credit.browseId) ||
-                                                    it.title.equals(credit.name, ignoreCase = true)
+                                                    ArtistParser.namesMatch(it.title, credit.name)
                                                 )
                                         }?.thumbnail
+                                        val savedThumb = candidateThumb?.takeIf { url ->
+                                            val key = ArtistParser.canonicalThumbKey(url)
+                                            key.isNotEmpty() && usedAvatarKeys.add(key)
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .offset(x = (-7 * idx).dp)

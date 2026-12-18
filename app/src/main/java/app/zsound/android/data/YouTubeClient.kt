@@ -590,10 +590,14 @@ object YouTubeClient {
             topSong?.let(::add)
             addAll(songs)
         }.distinctBy { it.id }
+        val mergedArtists = buildList {
+            if (top != null && top.kind == CollectionKind.ARTIST) add(top)
+            addAll(artists)
+        }.distinctBy { it.id }
         return SearchResults(
             top = top,
             songs = combinedSongs,
-            artists = artists.distinctBy { it.id },
+            artists = mergedArtists,
             albums = albums.distinctBy { it.id },
             playlists = playlists.distinctBy { it.id }
         )

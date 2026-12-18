@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.5"
+            VER="0.0.7.6"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,11 +75,9 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Finition verre sombre Liquid Glass OLED (`#141418`, reflet spéculaire fin et bordure `1dp`) sur les tuiles de la Bibliothèque, les cartes Conçu pour toi, les pilules de filtre et la sortie audio du lecteur
-            - Sorties du vendredi (18/12/2026) : rafraîchissement automatique chaque vendredi avec dates de sortie vérifiées (Deezer FR + iTunes FR + artistes suivis) et tri décroissant strict sans vieux projets
-            - Moteur audio maison `bestaudio` (`ZsoundAudioExtractor`) : extraction native multi-clients (`Opus` 48 kHz / `AAC` / `FLAC` sans ré-encodage), cache TTL partagé et badge qualité réel
-            - Zéro clip ni doublon : filtrage des clips vidéo/miniatures 16:9 et dédoublonnage strict `(titre nettoyé, artiste principal, durée ± 3 s)` dans la recherche, les albums, les playlists et les radios
-            - Égaliseur matériel 6 bandes & Bass Boost géré uniquement dans Réglages → Audio & Égaliseur, appliqué automatiquement à chaque morceau (courant, suivant, file et hors-ligne)
-            - Persistance après désinstallation : Android Auto Backup XML (hors fichiers audio lourds) + export/import `.zsound` cross-platform (iOS ↔ Android) avec retéléchargement en un tap des titres hors-ligne
+            - Correction définitive du sélecteur multi-artistes : chaque artiste en featuring résout désormais sa propre fiche, sa propre photo de profil et son propre bouton Suivre (fin des doublons d'avatars)
+            - Amélioration de la recherche d'artistes : prise en compte prioritaire du Meilleur résultat dans l'onglet Artistes et le Radar des sorties
+            - Déduplication stricte des avatars empilés sur les pages Singles et Albums avec repli sur les initiales si aucune photo distincte n'est disponible
+            - Inclut également les nouveautés précédentes : Liquid Glass sombre OLED, Sorties du vendredi vérifiées, moteur audio `bestaudio`, filtrage clips/doublons, égaliseur automatique et sauvegarde `.zsound`
           files: Zsound-android.apk
           make_latest: true

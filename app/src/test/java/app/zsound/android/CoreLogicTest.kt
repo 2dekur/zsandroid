@@ -706,4 +706,92 @@ class CoreLogicTest {
         assertEquals(1, decoded?.downloadedTrackManifest?.size)
         assertEquals("hip_hop", decoded?.preferences?.eqPreset)
     }
+
+    @Test
+    fun parseSearchAllIncludesTopArtistAndBestArtistMatchPreventsDuplicates() {
+        val raw = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "musicCardShelfRenderer": {
+                                "title": { "runs": [{ "text": "Niska", "navigationEndpoint": { "browseEndpoint": { "browseId": "UC2ISePqOr39OQ90kNN1WLjA" } } }] },
+                                "subtitle": { "runs": [{ "text": "Artiste" }] },
+                                "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{ "url": "https://yt3.googleusercontent.com/niska=w120-h120-p-l90-rj" }] } } }
+                              }
+                            },
+                            {
+                              "itemSectionRenderer": {
+                                "contents": [
+                                  {
+                                    "musicResponsiveListItemRenderer": {
+                                      "navigationEndpoint": { "browseEndpoint": { "browseId": "UCBNTNHPngOpC-yeC8VpAPJQ", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } },
+                                      "flexColumns": [
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Ninho" }] } } },
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste" }] } } }
+                                      ],
+                                      "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{ "url": "https://yt3.googleusercontent.com/ninho=w120-h120-l90-rj" }] } } }
+                                    }
+                                  },
+                                  {
+                                    "musicResponsiveListItemRenderer": {
+                                      "navigationEndpoint": { "browseEndpoint": { "browseId": "UCfUa7vrSP4lQFBC7iGGVOSA", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } },
+                                      "flexColumns": [
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Klas Wahl and Anders Niska" }] } } },
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artiste" }] } } }
+                                      ],
+                                      "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{ "url": "https://yt3.googleusercontent.com/klas=w120-h120-l90-rj" }] } } }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val res = YouTubeClient.parseSearchAllJson(JSONObject(raw))
+        assertEquals("UC2ISePqOr39OQ90kNN1WLjA", res.top?.id)
+        assertEquals("UC2ISePqOr39OQ90kNN1WLjA", res.artists.firstOrNull()?.id)
+        assertEquals(
+            "UC2ISePqOr39OQ90kNN1WLjA",
+            ArtistParser.bestArtistMatch("Niska", res.top, res.artists)?.id
+        )
+
+        val ninhoOnly = CollectionItem("UCBNTNHPngOpC-yeC8VpAPJQ", CollectionKind.ARTIST, "Ninho", "Artiste", "https://yt3.googleusercontent.com/ninho=w120-h120-l90-rj")
+        val klasOnly = CollectionItem("UCfUa7vrSP4lQFBC7iGGVOSA", CollectionKind.ARTIST, "Klas Wahl and Anders Niska", "Artiste", "https://yt3.googleusercontent.com/klas=w120-h120-l90-rj")
+        assertNull(ArtistParser.bestArtistMatch("Niska", null, listOf(ninhoOnly, klasOnly)))
+
+        assertEquals(
+            ArtistParser.canonicalThumbKey("https://yt3.googleusercontent.com/abc=w120-h120-p-l90-rj"),
+            ArtistParser.canonicalThumbKey("https://yt3.googleusercontent.com/abc=w1080-h1080-l90-rj")
+        )
+        assertTrue(ArtistParser.namesMatch("La Mano 1.9", "La Mano 19"))
+        assertTrue(ArtistParser.namesMatch("Niska - Topic", "Niska"))
+
+        val maman = Track(
+            id = "maman-vid",
+            title = "Maman ne le sait pas (avec Niska)",
+            artist = "Ninho",
+            artistId = "UCBNTNHPngOpC-yeC8VpAPJQ",
+            artists = listOf(TrackArtist("Ninho", "UCBNTNHPngOpC-yeC8VpAPJQ"))
+        )
+        val resolved = maman.resolvedArtists
+        assertEquals(2, resolved.size)
+        assertEquals("Ninho", resolved[0].name)
+        assertEquals("UCBNTNHPngOpC-yeC8VpAPJQ", resolved[0].browseId)
+        assertEquals("Niska", resolved[1].name)
+        assertNull(resolved[1].browseId)
+    }
 }

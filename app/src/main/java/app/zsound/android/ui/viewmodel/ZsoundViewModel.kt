@@ -608,8 +608,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             val res = runCatching { YouTubeClient.searchAll(credit.name) }.getOrNull()
-            val hit = res?.artists?.firstOrNull { it.title.equals(credit.name, ignoreCase = true) }
-                ?: res?.artists?.firstOrNull()
+            val hit = ArtistParser.bestArtistMatch(credit.name, res?.top, res?.artists.orEmpty())
             if (hit != null) {
                 openArtist(hit.id, hit.title)
             } else {
@@ -829,30 +828,62 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
         }
         _artistPicker.value = ArtistPickerState(track = track, rows = initialRows, isLoading = true)
         viewModelScope.launch {
-            val enriched = coroutineScope {
-                artists.map { artist ->
+            val rawRows = coroutineScope {
+                artists.mapIndexed { idx, artist ->
                     async {
                         val bId = artist.browseId
+                        var resolvedRow: ArtistSheetRow? = null
                         if (!bId.isNullOrBlank()) {
                             val page = runCatching { YouTubeClient.artist(bId) }.getOrNull()
-                            ArtistSheetRow(
-                                artist = artist,
-                                browseId = bId,
-                                avatarUrl = page?.thumbnail?.ifBlank { null },
-                                resolvedName = page?.name?.ifBlank { artist.name } ?: artist.name
-                            )
-                        } else {
-                            val res = runCatching { YouTubeClient.searchAll(artist.name) }.getOrNull()
-                            val hit = res?.artists?.firstOrNull()
-                            ArtistSheetRow(
-                                artist = artist,
-                                browseId = hit?.id,
-                                avatarUrl = hit?.thumbnail?.ifBlank { null },
-                                resolvedName = hit?.title?.ifBlank { artist.name } ?: artist.name
-                            )
+                            if (page != null && (page.name.isBlank() || ArtistParser.namesMatch(page.name, artist.name))) {
+                                resolvedRow = ArtistSheetRow(
+                                    artist = artist,
+                                    browseId = bId,
+                                    avatarUrl = page.thumbnail.ifBlank { null },
+                                    resolvedName = page.name.ifBlank { artist.name }
+                                )
+                            }
                         }
+                        if (resolvedRow == null) {
+                            val res = runCatching { YouTubeClient.searchAll(artist.name) }.getOrNull()
+                            val hit = ArtistParser.bestArtistMatch(artist.name, res?.top, res?.artists.orEmpty())
+                            if (hit != null) {
+                                var avatar = hit.thumbnail.ifBlank { null }
+                                if (avatar == null) {
+                                    avatar = runCatching { YouTubeClient.artist(hit.id)?.thumbnail }.getOrNull()?.ifBlank { null }
+                                }
+                                resolvedRow = ArtistSheetRow(
+                                    artist = artist,
+                                    browseId = hit.id,
+                                    avatarUrl = avatar,
+                                    resolvedName = hit.title.ifBlank { artist.name }
+                                )
+                            } else {
+                                resolvedRow = ArtistSheetRow(
+                                    artist = artist,
+                                    browseId = null,
+                                    avatarUrl = null,
+                                    resolvedName = artist.name
+                                )
+                            }
+                        }
+                        idx to resolvedRow
                     }
                 }.awaitAll()
+            }.sortedBy { it.first }
+
+            val usedBrowseIds = HashSet<String>()
+            val usedThumbKeys = HashSet<String>()
+            val coverKey = ArtistParser.canonicalThumbKey(track.thumbnail)
+            if (coverKey.isNotEmpty()) usedThumbKeys.add(coverKey)
+
+            val enriched = rawRows.map { (_, row) ->
+                val cleanBrowseId = row.browseId?.takeIf { it.isNotBlank() && usedBrowseIds.add(it) }
+                val cleanAvatar = row.avatarUrl?.takeIf { url ->
+                    val key = ArtistParser.canonicalThumbKey(url)
+                    key.isNotEmpty() && usedThumbKeys.add(key)
+                }
+                row.copy(browseId = cleanBrowseId, avatarUrl = cleanAvatar)
             }
             if (_artistPicker.value?.track?.id == track.id) {
                 _artistPicker.value = ArtistPickerState(track = track, rows = enriched, isLoading = false)

@@ -127,7 +127,7 @@ class ReleaseRadarRepository(context: Context) {
             val norm = raw.lowercase(Locale.ROOT).trim()
             if (norm.isEmpty() || !seenNames.add(norm)) continue
             val res = runCatching { YouTubeClient.searchAll(raw) }.getOrNull()
-            val col = res?.artists?.firstOrNull { it.id.startsWith("UC") } ?: res?.top?.takeIf { it.kind == CollectionKind.ARTIST }
+            val col = ArtistParser.bestArtistMatch(raw, res?.top, res?.artists.orEmpty())
             if (col != null && seenIds.add(col.id)) {
                 targets.add(col.id to col.title)
             }
@@ -235,7 +235,11 @@ class ReleaseRadarRepository(context: Context) {
                         id = enriched.id,
                         collection = enriched,
                         artistName = drop.artist,
-                        artistId = res.artists.firstOrNull()?.id.orEmpty(),
+                        artistId = ArtistParser.bestArtistMatch(
+                            ArtistParser.splitArtistNames(drop.artist).firstOrNull() ?: drop.artist,
+                            res.top,
+                            res.artists
+                        )?.id.orEmpty(),
                         releaseYear = yr,
                         releaseDateMs = drop.dateMs,
                         releaseType = drop.releaseType,

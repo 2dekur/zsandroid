@@ -152,6 +152,79 @@ object ArtistParser {
         return result
     }
 
+    fun canonicalName(name: String): String {
+        val stripped = stripArtistSuffixes(name)
+        val folded = java.text.Normalizer.normalize(stripped, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
+        return folded.replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    fun compactName(name: String): String = canonicalName(name).replace(" ", "")
+
+    private fun stripArtistSuffixes(name: String): String {
+        var out = name.trim()
+        val suffixes = listOf(" - topic", " topic", " official")
+        var changed = true
+        while (changed) {
+            changed = false
+            val low = out.lowercase(Locale.ROOT)
+            for (suffix in suffixes) {
+                if (low.endsWith(suffix)) {
+                    out = out.substring(0, out.length - suffix.length).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        return out
+    }
+
+    fun namesMatch(a: String, b: String): Boolean {
+        val ca = canonicalName(a)
+        val cb = canonicalName(b)
+        if (ca.isEmpty() || cb.isEmpty()) return false
+        if (ca == cb) return true
+        val compA = compactName(a)
+        val compB = compactName(b)
+        return compA.isNotEmpty() && compA == compB
+    }
+
+    fun bestArtistMatch(
+        target: String,
+        top: CollectionItem?,
+        artists: List<CollectionItem>
+    ): CollectionItem? {
+        val targetCanonical = canonicalName(target)
+        if (targetCanonical.isEmpty()) return null
+
+        val candidates = mutableListOf<CollectionItem>()
+        val seenIds = HashSet<String>()
+        if (top != null && top.kind == CollectionKind.ARTIST && seenIds.add(top.id)) {
+            candidates.add(top)
+        }
+        for (col in artists) {
+            if (col.kind == CollectionKind.ARTIST && seenIds.add(col.id)) {
+                candidates.add(col)
+            }
+        }
+
+        candidates.firstOrNull { canonicalName(it.title) == targetCanonical }?.let { return it }
+        return candidates.firstOrNull { namesMatch(it.title, target) }
+    }
+
+    fun canonicalThumbKey(url: String): String {
+        var trimmed = url.trim().lowercase(Locale.ROOT)
+        if (trimmed.isEmpty()) return ""
+        val qIdx = trimmed.indexOf('?')
+        if (qIdx >= 0) trimmed = trimmed.substring(0, qIdx)
+        val match = Regex("=[ws]\\d+").find(trimmed)
+        if (match != null) trimmed = trimmed.substring(0, match.range.first)
+        return trimmed
+    }
+
     private fun replaceCaseInsensitive(source: String, target: String, replacement: String): String {
         val regex = Regex(Regex.escape(target), RegexOption.IGNORE_CASE)
         return regex.replace(source, replacement)
