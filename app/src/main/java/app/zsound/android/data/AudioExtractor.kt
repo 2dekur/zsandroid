@@ -8,6 +8,7 @@ import app.zsound.android.model.Track
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -213,11 +214,9 @@ object ZsoundAudioExtractor {
                     durationSeconds = s.durationSeconds
                 )
             }
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).runCatching {
-            refreshScope.launch {
-                runCatching {
-                    file.writeText(diskCodec.encodeToString(kotlinx.serialization.serializer<Map<String, DiskStream>>(), snapshot))
-                }
+        refreshScope.launch {
+            runCatching {
+                file.writeText(diskCodec.encodeToString(kotlinx.serialization.serializer<Map<String, DiskStream>>(), snapshot))
             }
         }
     }

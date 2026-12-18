@@ -112,16 +112,17 @@ class AudioOutputMonitor(private val context: Context) {
     }
 
     fun selectOutputDevice(deviceId: Int): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+        val am = audioManager ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return runCatching {
                 if (deviceId == -1) {
-                    audioManager.clearCommunicationDevice()
+                    am.clearCommunicationDevice()
                     refresh()
                     true
                 } else {
-                    val target = audioManager.availableCommunicationDevices.firstOrNull { it.id == deviceId }
+                    val target = am.availableCommunicationDevices.firstOrNull { it.id == deviceId }
                     if (target != null) {
-                        val ok = audioManager.setCommunicationDevice(target)
+                        val ok = am.setCommunicationDevice(target)
                         refresh()
                         ok
                     } else {

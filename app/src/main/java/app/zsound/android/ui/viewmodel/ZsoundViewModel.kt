@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import app.zsound.android.BuildConfig
 import app.zsound.android.ZsoundApplication
 import app.zsound.android.data.AppUpdater
+import app.zsound.android.data.AudioDiskCache
 import app.zsound.android.data.BackupManager
 import app.zsound.android.data.FridayRadarScheduler
 import app.zsound.android.data.LibraryPayload
@@ -969,7 +970,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAudioCacheMaxMb(maxMb: Int) {
         repo.updatePrefs { it.copy(audioCacheMaxMb = maxMb) }
-        app.zsound.android.data.AudioDiskCache.updateMaxSizeMb(getApplication(), maxMb)
+        AudioDiskCache.updateMaxSizeMb(getApplication(), maxMb)
     }
 
     fun clearAudioCache() {
