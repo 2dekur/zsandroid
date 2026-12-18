@@ -1,6 +1,7 @@
 package app.zsound.android.data
 
 import android.content.Context
+import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.DiscographyHelper

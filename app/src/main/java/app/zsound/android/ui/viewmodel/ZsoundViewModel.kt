@@ -29,6 +29,7 @@ import app.zsound.android.data.ReleaseRadarRepository
 import app.zsound.android.data.UserPrefs
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.AppThemeMode
+import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.AudioQuality
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
