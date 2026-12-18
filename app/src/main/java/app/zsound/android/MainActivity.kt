@@ -483,8 +483,8 @@ private fun ZsoundAppRoot(
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.32f to palette.bg.copy(alpha = 0.88f),
-                        0.72f to palette.bg
+                        0.55f to palette.bg.copy(alpha = 0.18f),
+                        1.0f to palette.bg.copy(alpha = 0.48f)
                     )
                 )
                 .navigationBarsPadding()

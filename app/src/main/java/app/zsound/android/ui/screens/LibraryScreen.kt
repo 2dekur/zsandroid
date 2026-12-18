@@ -132,30 +132,26 @@ fun LibraryScreen(
         ) {
             items(LibraryFilter.entries) { item ->
                 val selected = item == filter
-                FilterChip(
-                    selected = selected,
-                    onClick = { onFilterChange(item) },
-                    label = {
-                        Text(
-                            item.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (palette.isAmoled) Color.White else palette.accent,
-                        selectedLabelColor = if (palette.isAmoled) Color.Black else Color.White,
-                        containerColor = if (palette.isAmoled) Color(0xFF1B1B24).copy(alpha = 0.56f) else Color(0xFF1A3570).copy(alpha = 0.50f),
-                        labelColor = palette.textMuted
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = if (palette.isAmoled) Color.White.copy(alpha = 0.16f) else palette.accentLight.copy(alpha = 0.24f),
-                        selectedBorderColor = Color.Transparent
-                    ),
-                    shape = CircleShape
-                )
+                Box(
+                    modifier = (if (selected) {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                    } else {
+                        Modifier.darkLiquidGlass(cornerRadius = 999.dp, palette = palette)
+                    })
+                        .clickable { onFilterChange(item) }
+                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.label,
+                        color = if (selected) Color.White else palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))

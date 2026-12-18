@@ -245,7 +245,7 @@ fun FullPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 10.dp),
+                .padding(horizontal = 26.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -255,7 +255,7 @@ fun FullPlayerScreen(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.28f))
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -275,26 +275,16 @@ fun FullPlayerScreen(
                         modifier = Modifier.size(30.dp)
                     )
                 }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "LECTURE DEPUIS",
-                        color = palette.textMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp
-                    )
-                    Text(
-                        text = state.source?.title ?: "Zsound",
-                        color = palette.textPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = state.source?.title ?: "Zsound",
+                    color = Color.White.copy(alpha = 0.66f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -310,7 +300,7 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.5f))
+            Spacer(modifier = Modifier.weight(0.65f))
 
             AnimatedContent(
                 targetState = surfaceTab,
@@ -347,7 +337,7 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -403,15 +393,13 @@ fun FullPlayerScreen(
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = "Liker",
-                        tint = if (isLiked) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.88f),
+                        tint = if (isLiked) palette.accentLight else Color.White.copy(alpha = 0.86f),
                         modifier = Modifier.size(27.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -423,13 +411,19 @@ fun FullPlayerScreen(
                     Box {
                         Text(
                             text = "✦ ZS Quality",
-                            color = Color.White.copy(alpha = 0.92f),
+                            color = Color.White.copy(alpha = 0.95f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .darkLiquidGlass(cornerRadius = 999.dp, palette = palette)
+                                .darkLiquidGlass(
+                                    cornerRadius = 999.dp,
+                                    tint = palette.accent,
+                                    tintAlpha = 0.20f,
+                                    borderAlpha = 0.26f,
+                                    palette = palette
+                                )
                                 .clickable { showQualityMenu = true }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         )
@@ -449,7 +443,7 @@ fun FullPlayerScreen(
                                     text = {
                                         Text(
                                             text = q.title,
-                                            color = if (active) Color(0xFF4ADE80) else palette.textPrimary,
+                                            color = if (active) palette.accentLight else palette.textPrimary,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
                                         )
                                     },
@@ -458,7 +452,7 @@ fun FullPlayerScreen(
                                             Icon(
                                                 imageVector = Icons.Filled.Check,
                                                 contentDescription = null,
-                                                tint = Color(0xFF4ADE80),
+                                                tint = palette.accentLight,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -478,13 +472,13 @@ fun FullPlayerScreen(
                     val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
                     Text(
                         text = label,
-                        color = if (isCustomSpeed) Color.Black else Color.White.copy(alpha = 0.88f),
+                        color = if (isCustomSpeed) Color.White else Color.White.copy(alpha = 0.88f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = (if (isCustomSpeed) {
                             Modifier
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(palette.accent)
                         } else {
                             Modifier.darkLiquidGlass(cornerRadius = 999.dp, palette = palette)
                         })
@@ -532,7 +526,7 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             // Isolated clock section: 250ms ticks never recompose buttons/artwork
             FullPlayerSeekSection(
@@ -542,7 +536,7 @@ fun FullPlayerScreen(
                 onSeek = onSeek
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             FullPlayerTransportBar(
                 isPlaying = state.isPlaying,
@@ -557,7 +551,7 @@ fun FullPlayerScreen(
                 onCycleRepeat = onCycleRepeat
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -592,7 +586,9 @@ fun FullPlayerScreen(
                         modifier = Modifier
                             .darkLiquidGlass(
                                 cornerRadius = 999.dp,
-                                borderAlpha = if (outputDevice.isExternal) 0.24f else 0.16f,
+                                tint = if (outputDevice.isExternal) palette.accent else null,
+                                tintAlpha = if (outputDevice.isExternal) 0.18f else null,
+                                borderAlpha = if (outputDevice.isExternal) 0.26f else 0.16f,
                                 palette = palette
                             )
                             .clickable {
@@ -602,22 +598,13 @@ fun FullPlayerScreen(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (outputDevice.isExternal) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF4ADE80))
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
                         Icon(
                             imageVector = outIcon,
                             contentDescription = "Sortie audio",
-                            tint = if (outputDevice.isExternal) Color.White else Color.White.copy(alpha = 0.76f),
+                            tint = if (outputDevice.isExternal) palette.accentLight else Color.White.copy(alpha = 0.76f),
                             modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(7.dp))
                         Text(
                             text = outputDevice.name,
                             color = if (outputDevice.isExternal) Color.White else Color.White.copy(alpha = 0.76f),
@@ -686,7 +673,7 @@ fun FullPlayerScreen(
                         Icon(
                             imageVector = dIcon,
                             contentDescription = null,
-                            tint = if (dev.isActive) Color(0xFF4ADE80) else palette.textPrimary,
+                            tint = if (dev.isActive) palette.accentLight else palette.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -701,7 +688,7 @@ fun FullPlayerScreen(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = "Actif",
-                                tint = Color(0xFF4ADE80),
+                                tint = palette.accentLight,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -884,8 +871,8 @@ private fun FullPlayerArtworkStage(
                         scaleX = playScale
                         scaleY = playScale
                     }
-                    .shadow(elevation = 20.dp, shape = RoundedCornerShape(16.dp), clip = false)
-                    .clip(RoundedCornerShape(16.dp))
+                    .shadow(elevation = 20.dp, shape = RoundedCornerShape(20.dp), clip = false)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(palette.cardFillStrong)
             )
         }
@@ -927,9 +914,9 @@ private fun FullPlayerSeekSection(
             },
             valueRange = 0f..maxRange,
             colors = SliderDefaults.colors(
-                thumbColor = palette.textPrimary,
-                activeTrackColor = palette.textPrimary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                thumbColor = Color.White,
+                activeTrackColor = palette.accentLight,
+                inactiveTrackColor = Color.White.copy(alpha = 0.20f)
             ),
             modifier = Modifier.fillMaxWidth()
         )
@@ -1046,7 +1033,13 @@ private fun FullPlayerTransportBar(
                         scaleX = playScale
                         scaleY = playScale
                     }
-                    .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
+                    .shadow(
+                        elevation = if (isPlaying) 18.dp else 12.dp,
+                        shape = CircleShape,
+                        clip = false,
+                        ambientColor = if (isPlaying) palette.accent else Color.Black,
+                        spotColor = if (isPlaying) palette.accent else Color.Black
+                    )
                     .clip(CircleShape)
                     .background(Color.White)
                     .clickable(

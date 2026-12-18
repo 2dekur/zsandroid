@@ -132,11 +132,11 @@ half4 main(float2 fragCoord) {
     half gain = clamp(half(1.0) - Y * half(1.0 - maxLuma), half(0.0), half(1.0));
     half3 adjusted = mix(half3(gain * Y), gain * src.rgb, half(1.0) + half(0.3) * (half(1.0) - gain));
 
-    half3 tinted = mix(adjusted, half3(tintColor.rgb), half(tintColor.a * 0.78));
+    half3 tinted = mix(adjusted, half3(tintColor.rgb), half(tintColor.a * 0.55));
     // Upper specular glint & press boost
     float upperLight = smoothstep(halfSize.y * 0.6, -halfSize.y, p.y);
-    tinted += half3(0.08 * upperLight + 0.06 * pressGlow);
-    tinted += half3(rimMask * 0.09);
+    tinted += half3(0.14 * upperLight + 0.08 * pressGlow);
+    tinted += half3(rimMask * 0.15);
 
     return half4(clamp(tinted, half3(0.0), half3(1.0)), src.a);
 }
@@ -176,20 +176,37 @@ fun GlassSurface(
     val cornerRadiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
     val isAndroid13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val isAndroid12Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val topFill = if (palette.isAmoled) Color(0xFF16161F).copy(alpha = 0.62f) else Color(0xFF142854).copy(alpha = 0.64f)
-    val bottomFill = if (palette.isAmoled) Color(0xFF0A0A10).copy(alpha = 0.70f) else Color(0xFF0B1736).copy(alpha = 0.72f)
-    val borderBrush = Brush.linearGradient(
+    val topFill = if (palette.isAmoled) Color(0xFF1E2233).copy(alpha = 0.44f) else Color(0xFF1C3B7A).copy(alpha = 0.46f)
+    val bottomFill = if (palette.isAmoled) Color(0xFF0E111B).copy(alpha = 0.54f) else Color(0xFF0E204A).copy(alpha = 0.58f)
+    val sheenBrush = Brush.linearGradient(
         colors = if (palette.isAmoled) {
             listOf(
-                Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.06f),
-                Color.White.copy(alpha = 0.16f)
+                Color.White.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.05f),
+                Color.Transparent,
+                palette.accentLight.copy(alpha = 0.08f)
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.30f),
-                palette.accentLight.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.14f)
+                palette.accentLight.copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.06f),
+                Color.Transparent,
+                palette.accentLight.copy(alpha = 0.12f)
+            )
+        }
+    )
+    val borderBrush = Brush.linearGradient(
+        colors = if (palette.isAmoled) {
+            listOf(
+                Color.White.copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.10f),
+                palette.accentLight.copy(alpha = 0.26f)
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.48f),
+                palette.accentLight.copy(alpha = 0.32f),
+                Color.White.copy(alpha = 0.16f)
             )
         }
     )
@@ -201,6 +218,7 @@ fun GlassSurface(
                     colors = listOf(topFill, bottomFill)
                 )
             )
+            .background(sheenBrush)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
     ) {
         if (isAndroid12Plus) {
@@ -214,8 +232,8 @@ fun GlassSurface(
                                     width = size.width,
                                     height = size.height,
                                     cornerRadiusPx = cornerRadiusPx,
-                                    tint = if (palette.isAmoled) Color(0xFF16161F).copy(alpha = 0.40f) else accentGlow.copy(alpha = 0.42f),
-                                    maxLuma = if (palette.isAmoled) 0.58f else 0.72f,
+                                    tint = if (palette.isAmoled) Color(0xFF1E2233).copy(alpha = 0.30f) else accentGlow.copy(alpha = 0.34f),
+                                    maxLuma = if (palette.isAmoled) 0.72f else 0.80f,
                                     pressGlow = pressGlow
                                 )?.asComposeRenderEffect()
                             } else {
@@ -229,23 +247,7 @@ fun GlassSurface(
                             }
                         }
                     }
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (palette.isAmoled) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = 0.03f),
-                                    Color.Transparent
-                                )
-                            } else {
-                                listOf(
-                                    palette.accentLight.copy(alpha = 0.18f),
-                                    Color.White.copy(alpha = 0.04f),
-                                    Color.Transparent
-                                )
-                            }
-                        )
-                    )
+                    .background(sheenBrush)
             )
         }
         content()
@@ -265,41 +267,35 @@ fun Modifier.darkLiquidGlass(
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     val isBlue = palette != null && !palette.isAmoled
+    val accentLight = palette?.accentLight ?: Color(0xFF8FB0FF)
     val topColor = when {
-        tint != null -> tint.copy(alpha = tintAlpha ?: 0.50f)
-        isBlue -> Color(0xFF1A3570).copy(alpha = tintAlpha ?: 0.50f)
-        else -> Color(0xFF1B1B24).copy(alpha = tintAlpha ?: 0.54f)
+        tint != null -> tint.copy(alpha = tintAlpha ?: 0.34f)
+        isBlue -> Color(0xFF21428A).copy(alpha = tintAlpha ?: 0.50f)
+        else -> Color(0xFF242838).copy(alpha = tintAlpha ?: 0.46f)
     }
     val bottomColor = when {
-        tint != null -> tint.copy(alpha = (tintAlpha ?: 0.50f) * 0.85f)
-        isBlue -> Color(0xFF0E1E45).copy(alpha = (tintAlpha ?: 0.50f) * 0.88f)
-        else -> Color(0xFF101017).copy(alpha = (tintAlpha ?: 0.54f) * 0.85f)
+        tint != null -> tint.copy(alpha = (tintAlpha ?: 0.34f) * 0.78f)
+        isBlue -> Color(0xFF112454).copy(alpha = tintAlpha?.let { it * 1.12f } ?: 0.56f)
+        else -> Color(0xFF131622).copy(alpha = tintAlpha?.let { it * 1.12f } ?: 0.52f)
     }
-    val sheenColors = if (isBlue) {
-        listOf(
-            palette!!.accentLight.copy(alpha = 0.18f),
-            Color.White.copy(alpha = 0.04f),
-            Color.Transparent
-        )
-    } else {
-        listOf(
-            Color.White.copy(alpha = 0.14f),
-            Color.White.copy(alpha = 0.03f),
-            Color.Transparent
-        )
-    }
+    val sheenColors = listOf(
+        Color.White.copy(alpha = 0.22f),
+        Color.White.copy(alpha = 0.05f),
+        Color.Transparent,
+        accentLight.copy(alpha = if (isBlue) 0.14f else 0.10f)
+    )
     val borderBrush = Brush.linearGradient(
         colors = if (isBlue) {
             listOf(
-                Color.White.copy(alpha = (borderAlpha + 0.10f).coerceAtMost(0.42f)),
-                palette!!.accentLight.copy(alpha = 0.18f),
-                Color.White.copy(alpha = 0.10f)
+                Color.White.copy(alpha = (borderAlpha + 0.30f).coerceIn(0.46f, 0.62f)),
+                accentLight.copy(alpha = 0.32f),
+                Color.White.copy(alpha = 0.14f)
             )
         } else {
             listOf(
-                Color.White.copy(alpha = (borderAlpha + 0.06f).coerceAtMost(0.36f)),
-                Color.White.copy(alpha = 0.06f),
-                Color.White.copy(alpha = 0.12f)
+                Color.White.copy(alpha = (borderAlpha + 0.24f).coerceIn(0.40f, 0.56f)),
+                Color.White.copy(alpha = 0.10f),
+                accentLight.copy(alpha = 0.24f)
             )
         }
     )
@@ -307,7 +303,7 @@ fun Modifier.darkLiquidGlass(
         .clip(shape)
         .background(Brush.verticalGradient(colors = listOf(topColor, bottomColor)))
         .background(Brush.linearGradient(colors = sheenColors))
-        .border(0.9.dp, borderBrush, shape)
+        .border(1.dp, borderBrush, shape)
 }
 
 @Composable

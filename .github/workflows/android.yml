@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.8.1"
+            VER="0.0.8.2"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,8 +75,7 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Lecteur plein écran épuré : affiche uniquement le badge « ZS Quality » quand actif (aucune donnée technique superflue sur les autres modes) pour une interface plus respirable
-            - Liquid Glass translucide adaptatif : verre fumé optimisé pour le mode sombre pur AMOLED et verre saphir translucide pour le thème Zsound Bleu sur la barre d'onglets, le mini-lecteur, les catégories, les pilules et le sélecteur de sortie audio
-            - Inclut également le préchargement « 0 chargement », le cache audio disque LRU, le fondu enchaîné corrigé et le sélecteur de sortie audio complet
+            - Lecteur plein écran encore plus respirable et épuré : suppression du point vert sur les périphériques audio connectés et du texte supérieur superflu, avec signature bleue Zsound unifiée (progression, favoris, aléatoire, répétition, badge ZS Quality, sortie audio)
+            - Liquid Glass nettement plus visible : verre cristallin translucide avec reflets spéculaires et bordures biseautées lumineuses sur la barre d'onglets, le mini-lecteur, les catégories et les pilules de filtres (suppression du voile noir opaque en bas de l'écran)
           files: Zsound-android.apk
           make_latest: true
