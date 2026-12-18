@@ -469,14 +469,25 @@ fun SearchScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onFilterChange(filter) },
-                                    label = { Text(filter.label, fontSize = 13.sp) },
+                                    label = {
+                                        Text(
+                                            filter.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = palette.accent,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = palette.cardFill,
-                                        labelColor = palette.textSecondary
+                                        selectedContainerColor = Color.White,
+                                        selectedLabelColor = Color.Black,
+                                        containerColor = Color(0xFF141418),
+                                        labelColor = palette.textMuted
                                     ),
-                                    border = null,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = Color.White.copy(alpha = 0.07f),
+                                        selectedBorderColor = Color.Transparent
+                                    ),
                                     shape = CircleShape
                                 )
                             }

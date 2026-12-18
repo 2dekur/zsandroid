@@ -110,12 +110,14 @@ class ReleaseRadarRepository(context: Context) {
         val now = System.currentTimeMillis()
         val collected = coroutineScope {
             val globalNewDeferred = async { runCatching { YouTubeClient.newReleases() }.getOrDefault(emptyList()) }
+            val hintsByArtist = java.util.concurrent.ConcurrentHashMap<String, List<ItunesHint>>()
             val perArtist = targets.map { (artistId, artistName) ->
                 async {
                     val pageDeferred = async { runCatching { YouTubeClient.artist(artistId, forceRefresh = force) }.getOrNull() }
                     val hintsDeferred = async { fetchItunesHints(artistName) }
-                    val page = pageDeferred.await() ?: return@async emptyList()
                     val hints = hintsDeferred.await()
+                    if (hints.isNotEmpty()) hintsByArtist[artistId] = hints
+                    val page = pageDeferred.await() ?: return@async emptyList()
                     val displayArtist = page.name.ifBlank { artistName }
                     val discog = DiscographyHelper.categorize(page, nowMs = now)
 
@@ -190,7 +192,18 @@ class ReleaseRadarRepository(context: Context) {
                     tn.isNotEmpty() && subFolded.contains(tn)
                 }
                 if (target != null) {
-                    val yr = DiscographyHelper.extractYear("${col.title} ${col.subtitle}") ?: curYr
+                    val tHints = hintsByArtist[target.first].orEmpty()
+                    val matched = matchHint(col.title, tHints)
+                    val explicitDateMs = matched?.dateMs ?: DiscographyHelper.parseExplicitDateMs(col.subtitle, nowMs = now)
+                    val yr = explicitDateMs?.let { Calendar.getInstance().apply { timeInMillis = it }.get(Calendar.YEAR) }
+                        ?: DiscographyHelper.extractYear("${col.title} ${col.subtitle}") ?: curYr
+                    val badge = when {
+                        DiscographyHelper.isReleasedToday(explicitDateMs, col.subtitle, nowMs = now) -> ReleaseBadge.TODAY
+                        explicitDateMs != null && ((now - explicitDateMs) / 86_400_000L).toInt() in 1..6 -> ReleaseBadge.NEW
+                        else -> ReleaseBadge.NONE
+                    }
+                    val sortEpoch = explicitDateMs?.let { (it / 1000L).toInt() } ?: (now / 1000L - 20L * 86_400L).toInt()
+                    val cleanType = (matched?.releaseType ?: DiscographyHelper.releaseTypeLabel(col)).ifBlank { "Single" }
                     perArtist.add(
                         ReleaseRadarItem(
                             id = col.id,
@@ -198,10 +211,10 @@ class ReleaseRadarRepository(context: Context) {
                             artistName = target.second,
                             artistId = target.first,
                             releaseYear = yr,
-                            releaseDateMs = now,
-                            releaseType = DiscographyHelper.releaseTypeLabel(col),
-                            badge = ReleaseBadge.TODAY,
-                            sortScore = (now / 1000L - 1800L).toInt()
+                            releaseDateMs = explicitDateMs,
+                            releaseType = cleanType,
+                            badge = badge,
+                            sortScore = sortEpoch
                         )
                     )
                 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,17 +64,17 @@ data class ZSPalette(
             AppThemeMode.AMOLED -> ZSPalette(
                 isAmoled = true,
                 bg = Color(0xFF000000),
-                surface = Color(0xFF0A0A0C),
-                cardFill = Color.White.copy(alpha = 0.065f),
-                cardFillStrong = Color.White.copy(alpha = 0.11f),
+                surface = Color(0xFF0D0D10),
+                cardFill = Color(0xFF121215),
+                cardFillStrong = Color(0xFF18181D),
                 accent = Color(0xFF2A5BF0),
                 accentLight = Color(0xFF8FB0FF),
                 violet = Color(0xFF7A5CFF),
                 textPrimary = Color(0xFFF5F5F7),
                 textSecondary = Color(0xFFD4D4D8),
-                textMuted = Color(0xFFA1A1AA),
-                edge = Color.White.copy(alpha = 0.11f),
-                glassBg = Color(0xFF0E1018).copy(alpha = 0.90f)
+                textMuted = Color(0xFF8E8E93),
+                edge = Color.White.copy(alpha = 0.065f),
+                glassBg = Color(0xFF000000).copy(alpha = 0.84f)
             )
             AppThemeMode.ZSOUND -> ZSPalette(
                 isAmoled = false,
@@ -233,6 +235,37 @@ fun GlassSurface(
             )
         }
         content()
+    }
+}
+
+@Composable
+fun CategoryTileIcon(
+    icon: ImageVector,
+    size: Dp = 54.dp,
+    cornerRadius: Dp = 10.dp,
+    iconSize: Dp = 22.dp,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF18181D), Color(0xFF0E0E11))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 

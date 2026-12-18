@@ -102,22 +102,50 @@ object ArtistParser {
         return out
     }
 
+    fun initials(name: String): String {
+        val parts = name.trim().split(Regex("[\\s.-]+")).filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return "?"
+        if (parts.size == 1) return parts[0].take(2).uppercase(Locale.ROOT)
+        return "${parts[0].take(1)}${parts[1].take(1)}".uppercase(Locale.ROOT)
+    }
+
+    private fun normalizedKey(name: String): String =
+        java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
+            .trim()
+
     fun merge(vararg lists: List<TrackArtist>): List<TrackArtist> {
         val result = mutableListOf<TrackArtist>()
         val indexByKey = HashMap<String, Int>()
+
+        fun insertOne(rawName: String, browseId: String?) {
+            val cleanName = rawName.trim()
+            if (cleanName.isEmpty()) return
+            val key = normalizedKey(cleanName)
+            if (key.isEmpty()) return
+            val existingIdx = indexByKey[key]
+            if (existingIdx != null) {
+                if (result[existingIdx].browseId.isNullOrEmpty() && !browseId.isNullOrEmpty()) {
+                    result[existingIdx] = result[existingIdx].copy(browseId = browseId)
+                }
+            } else {
+                indexByKey[key] = result.size
+                result.add(TrackArtist(name = cleanName, browseId = browseId))
+            }
+        }
+
         for (list in lists) {
             for (item in list) {
                 val cleanName = item.name.trim()
                 if (cleanName.isEmpty()) continue
-                val key = cleanName.lowercase()
-                val existingIdx = indexByKey[key]
-                if (existingIdx != null) {
-                    if (result[existingIdx].browseId.isNullOrEmpty() && !item.browseId.isNullOrEmpty()) {
-                        result[existingIdx] = result[existingIdx].copy(browseId = item.browseId)
+                val split = splitArtistNames(cleanName)
+                if (split.size > 1) {
+                    for (part in split) {
+                        insertOne(part, null)
                     }
                 } else {
-                    indexByKey[key] = result.size
-                    result.add(TrackArtist(name = cleanName, browseId = item.browseId))
+                    insertOne(cleanName, item.browseId)
                 }
             }
         }
@@ -582,19 +610,29 @@ object DiscographyHelper {
         return if (item.kind == CollectionKind.ALBUM) "Album" else item.kind.labelFR
     }
 
+    fun localDayKey(timeMs: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = timeMs }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
     fun isReleasedToday(dateMs: Long?, subtitle: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (dateMs != null) {
-            val c1 = Calendar.getInstance().apply { timeInMillis = dateMs }
-            val c2 = Calendar.getInstance().apply { timeInMillis = nowMs }
-            return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+            return localDayKey(dateMs) == localDayKey(nowMs)
         }
-        val low = subtitle.lowercase(Locale.ROOT)
-        return low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti aujourd")
+        val parsed = parseExplicitDateMs(subtitle, nowMs = nowMs)
+        return parsed != null && localDayKey(parsed) == localDayKey(nowMs)
     }
 
     fun relativeDateLabel(dateMs: Long?, year: Int?, nowMs: Long = System.currentTimeMillis()): String {
         if (dateMs != null) {
+            if (localDayKey(dateMs) == localDayKey(nowMs)) return "Sorti aujourd'hui"
+            val dateCal = Calendar.getInstance().apply { timeInMillis = dateMs }
             val startDate = Calendar.getInstance().apply {
                 timeInMillis = dateMs
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -605,10 +643,8 @@ object DiscographyHelper {
             }.timeInMillis
             val days = ((startNow - startDate) / 86_400_000L).toInt()
             return when {
-                days <= 0 -> "Aujourd'hui"
-                days == 1 -> "Hier"
-                days < 7 -> "Il y a $days j"
-                days <= 30 -> "Il y a ${(days / 7).coerceAtLeast(1)} sem."
+                days == 1 -> "Sorti hier"
+                days in 2..6 -> if (dateCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) "Sorti vendredi" else "Sorti il y a $days jours"
                 else -> java.text.SimpleDateFormat("d MMM yyyy", Locale.FRENCH).format(java.util.Date(dateMs))
             }
         }
@@ -641,23 +677,10 @@ object DiscographyHelper {
         isTopItem: Boolean,
         nowMs: Long = System.currentTimeMillis()
     ): ReleaseBadge {
-        val low = subtitle.lowercase(Locale.ROOT)
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
-        val currentYear = cal.get(Calendar.YEAR)
-        val isFriday = cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
-
-        if (low.contains("aujourd'hui") || low.contains("today") || low.contains("sorti")) {
-            return ReleaseBadge.TODAY
-        }
-        if (low.contains("nouveau") || low.contains("nouvelle") || low.contains("new") ||
-            low.contains("hier") || low.contains("il y a") || low.contains("semaine")
-        ) {
-            return if (isFriday) ReleaseBadge.TODAY else ReleaseBadge.NEW
-        }
-        if (isTopItem && year != null && year >= currentYear) {
-            return if (isFriday) ReleaseBadge.TODAY else ReleaseBadge.NEW
-        }
-        return ReleaseBadge.NONE
+        val explicit = parseExplicitDateMs(subtitle, nowMs = nowMs) ?: return ReleaseBadge.NONE
+        if (localDayKey(explicit) == localDayKey(nowMs)) return ReleaseBadge.TODAY
+        val days = ((nowMs - explicit) / 86_400_000L).toInt()
+        return if (days in 1..6) ReleaseBadge.NEW else ReleaseBadge.NONE
     }
 
     fun isFeatTrack(track: Track): Boolean {
@@ -790,7 +813,7 @@ enum class AudioQuality(val title: String, val shortLabel: String, val spec: Str
     AUTO("Automatique", "Auto", "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"),
     LOW("Économie", "Éco", "~22 Mo/h · Opus/AAC ~48 kbps (données réduites)"),
     NORMAL("Normale", "Normale", "~58 Mo/h · AAC 128 kbps (équilibré)"),
-    ZS("ZS Quality", "ZS Quality", "~65–115 Mo/h · Opus 48 kHz / AAC max (meilleur flux)")
+    ZS("ZS Quality", "ZS Quality", "~65–350 Mo/h · Lossless ou débit max natif · Signal direct pur")
 }
 
 data class AudioFormat(
@@ -802,8 +825,15 @@ data class AudioFormat(
     val contentLength: Long,
     val isHLS: Boolean,
     val userAgent: String = "",
-    val durationSeconds: Double? = null
-)
+    val durationSeconds: Double? = null,
+    val bitDepth: Int? = null
+) {
+    val isLossless: Boolean
+        get() {
+            val u = codec.uppercase(Locale.ROOT)
+            return u.contains("FLAC") || u.contains("ALAC")
+        }
+}
 
 data class ResolvedStream(
     val formats: List<AudioFormat>,
@@ -819,18 +849,37 @@ data class StreamMeta(
     val codec: String,
     val kbps: Int,
     val sampleRate: Int,
-    val networkLabel: String
+    val networkLabel: String,
+    val bitDepth: Int? = null
 ) {
+    val isLossless: Boolean
+        get() {
+            val u = codec.uppercase(Locale.ROOT)
+            return u.contains("FLAC") || u.contains("ALAC")
+        }
+
+    val honestBadgeText: String
+        get() = buildString {
+            val khzText = if (sampleRate > 0) {
+                val khz = (sampleRate / 100.0).roundToInt() / 10.0
+                "${khz.toString().removeSuffix(".0")} kHz"
+            } else null
+            if (isLossless) {
+                val depth = bitDepth ?: if (sampleRate > 48000) 24 else 16
+                append("$codec · $depth-bit")
+                if (khzText != null) append(" / $khzText")
+            } else {
+                append(codec)
+                if (kbps > 0) append(" $kbps kbps")
+                if (khzText != null) append(" · $khzText")
+            }
+        }
+
     val summaryLine: String
         get() = buildString {
             append(effectiveQuality.title)
             if (requestedQuality == AudioQuality.AUTO) append(" (Auto)")
-            append(" · $codec")
-            if (kbps > 0) append(" $kbps kbps")
-            if (sampleRate > 0) {
-                val khz = (sampleRate / 100.0).roundToInt() / 10.0
-                append(" · ${khz.toString().removeSuffix(".0")} kHz")
-            }
+            append(" · $honestBadgeText")
         }
 }
 
@@ -956,7 +1005,8 @@ data class OfflineTrackEntry(
     val audioBytes: Long = 0L,
     val coverBytes: Long = 0L,
     val lyricsBytes: Long = 0L,
-    val downloadedAtMs: Long = System.currentTimeMillis()
+    val downloadedAtMs: Long = System.currentTimeMillis(),
+    val bitDepth: Int? = null
 ) {
     val totalBytes: Long
         get() = audioBytes.coerceAtLeast(0L) + coverBytes.coerceAtLeast(0L) + lyricsBytes.coerceAtLeast(0L)

@@ -178,7 +178,7 @@ fun SettingsScreen(
             SettingsCard(title = "LECTURE", palette = palette) {
                 ToggleRow(
                     title = "Normalisation du son",
-                    subtitle = "Équilibre le volume entre les titres",
+                    subtitle = "Équilibre le volume entre les titres (désactivé en ZS Quality)",
                     checked = prefs.normalizeVolume,
                     palette = palette,
                     onCheckedChange = onNormalizeChange

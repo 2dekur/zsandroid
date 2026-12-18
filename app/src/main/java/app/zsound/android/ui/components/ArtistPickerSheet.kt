@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.LocalPlaylist
@@ -129,14 +130,15 @@ fun ArtistPickerBottomSheet(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(palette.cardFillStrong),
+                                .background(Color(0xFF18181D))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(22.dp)
+                            Text(
+                                text = ArtistParser.initials(row.resolvedName),
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

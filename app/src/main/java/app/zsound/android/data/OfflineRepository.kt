@@ -212,7 +212,11 @@ class OfflineRepository(private val context: Context) {
                 ?: throw IllegalStateException("Aucun flux téléchargeable disponible")
             if (fmt.isHLS) throw IllegalStateException("Flux HLS non téléchargeable")
 
-            val ext = if (fmt.codec.equals("Opus", ignoreCase = true)) "webm" else "m4a"
+            val ext = when {
+                fmt.isLossless && fmt.codec.equals("FLAC", ignoreCase = true) -> "flac"
+                fmt.codec.equals("Opus", ignoreCase = true) -> "webm"
+                else -> "m4a"
+            }
             val audioFileName = "$safeId.$ext"
             val finalAudioFile = File(offlineDir, audioFileName)
 
@@ -284,7 +288,8 @@ class OfflineRepository(private val context: Context) {
                 audioBytes = received,
                 coverBytes = coverPair.second,
                 lyricsBytes = lyricsPair.second,
-                downloadedAtMs = System.currentTimeMillis()
+                downloadedAtMs = System.currentTimeMillis(),
+                bitDepth = fmt.bitDepth
             )
 
             val updated = listOf(entry) + _entries.value.filterNot { it.track.id == tid }

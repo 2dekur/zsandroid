@@ -21,11 +21,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowCircleDown
-import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.ArrowCircleDown
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -125,19 +124,27 @@ fun OfflineDownloadButton(
                 }
             }
             isDownloaded -> {
-                Icon(
-                    imageVector = Icons.Filled.ArrowCircleDown,
-                    contentDescription = "Téléchargé hors-ligne",
-                    tint = palette.accentLight,
-                    modifier = Modifier.size(iconSize)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(iconSize + 2.dp)
+                        .clip(CircleShape)
+                        .border(1.2.dp, palette.accentLight.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Téléchargé hors-ligne",
+                        tint = palette.accentLight,
+                        modifier = Modifier.size(iconSize * 0.68f)
+                    )
+                }
             }
             else -> {
                 Icon(
-                    imageVector = Icons.Outlined.ArrowCircleDown,
+                    imageVector = Icons.Rounded.ArrowDownward,
                     contentDescription = "Télécharger hors-ligne",
                     tint = palette.textMuted,
-                    modifier = Modifier.size(iconSize)
+                    modifier = Modifier.size(iconSize * 0.85f)
                 )
             }
         }
@@ -224,10 +231,10 @@ fun BatchOfflineDownloadButton(
             )
         } else {
             Icon(
-                imageVector = if (allDone) Icons.Filled.ArrowCircleDown else Icons.Outlined.ArrowCircleDown,
+                imageVector = if (allDone) Icons.Rounded.Check else Icons.Rounded.ArrowDownward,
                 contentDescription = if (allDone) "Disponible hors-ligne" else "Tout télécharger hors-ligne",
                 tint = if (allDone) palette.accentLight else palette.textPrimary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
@@ -464,10 +471,10 @@ fun TrackRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isOffline) {
                     Icon(
-                        imageVector = Icons.Filled.ArrowCircleDown,
+                        imageVector = Icons.Rounded.ArrowDownward,
                         contentDescription = null,
                         tint = palette.accentLight,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                 }

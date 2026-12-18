@@ -23,9 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowCircleDown
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -52,6 +52,7 @@ import app.zsound.android.model.formatStorageBytes
 import app.zsound.android.model.sizedThumb
 import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.TrackRow
+import app.zsound.android.ui.theme.CategoryTileIcon
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.viewmodel.LibraryFilter
 import coil.compose.AsyncImage
@@ -133,14 +134,25 @@ fun LibraryScreen(
                 FilterChip(
                     selected = selected,
                     onClick = { onFilterChange(item) },
-                    label = { Text(item.label, fontSize = 13.sp) },
+                    label = {
+                        Text(
+                            item.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = palette.accent,
-                        selectedLabelColor = Color.White,
-                        containerColor = palette.cardFill,
-                        labelColor = palette.textSecondary
+                        selectedContainerColor = Color.White,
+                        selectedLabelColor = Color.Black,
+                        containerColor = Color(0xFF141418),
+                        labelColor = palette.textMuted
                     ),
-                    border = null,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = Color.White.copy(alpha = 0.07f),
+                        selectedBorderColor = Color.Transparent
+                    ),
                     shape = CircleShape
                 )
             }
@@ -163,19 +175,12 @@ fun LibraryScreen(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(palette.accent, Color(0xFF0E2F7A))
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.ArrowCircleDown, null, tint = Color.White, modifier = Modifier.size(25.dp))
-                        }
+                        CategoryTileIcon(
+                            icon = Icons.Rounded.ArrowDownward,
+                            size = 54.dp,
+                            cornerRadius = 10.dp,
+                            iconSize = 22.dp
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -186,7 +191,7 @@ fun LibraryScreen(
                             )
                             Text(
                                 text = "${offlineTracks.size} titre${if (offlineTracks.size > 1) "s" else ""} · ${formatStorageBytes(offlineBytes)}",
-                                color = palette.accentLight,
+                                color = palette.textMuted,
                                 fontSize = 12.5.sp
                             )
                         }
@@ -234,19 +239,12 @@ fun LibraryScreen(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(palette.accent, palette.violet)
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(24.dp))
-                        }
+                        CategoryTileIcon(
+                            icon = Icons.Rounded.Favorite,
+                            size = 54.dp,
+                            cornerRadius = 10.dp,
+                            iconSize = 22.dp
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

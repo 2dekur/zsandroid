@@ -42,6 +42,7 @@ import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
 import app.zsound.android.model.TrackArtist
 import app.zsound.android.model.ZSMix
+import app.zsound.android.player.AudioOutputInfo
 import app.zsound.android.player.PlaybackClockState
 import app.zsound.android.player.PlayerController
 import app.zsound.android.player.PlayerUiState
@@ -174,6 +175,7 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     val prefsState: StateFlow<UserPrefs> = repo.prefs
     val playerState: StateFlow<PlayerUiState> = player.state
     val clockState: StateFlow<PlaybackClockState> = player.clock
+    val outputDevice: StateFlow<AudioOutputInfo> = player.outputDevice
     val offlineEntries: StateFlow<List<OfflineTrackEntry>> = offline.entries
     val offlineProgress: StateFlow<Map<String, Float>> = offline.activeProgress
     val offlineBytes: StateFlow<Long> = offline.totalBytes
@@ -904,6 +906,10 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         player.setPlaybackSpeed(speed.toDouble())
+    }
+
+    fun openOutputSwitcher() {
+        player.openOutputSwitcher()
     }
 
     fun setOfflineMode(enabled: Boolean) {

@@ -835,6 +835,8 @@ object YouTubeClient {
     }
 
     suspend fun resolveAudio(videoId: String): ResolvedStream {
+        var primary: ResolvedStream? = null
+
         val vrUa = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         postPlayer(
             clientName = "ANDROID_VR",
@@ -843,7 +845,10 @@ object YouTubeClient {
             userAgent = vrUa,
             deviceExtra = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32),
             videoId = videoId
-        )?.let { parseStream(it, vrUa) }?.let { return it }
+        )?.let { parseStream(it, vrUa) }?.let { stream ->
+            if (stream.formats.any { it.isLossless || it.kbps >= 192 }) return stream
+            primary = stream
+        }
 
         postPlayer(
             clientName = "IOS_PRODUCER",
@@ -852,7 +857,11 @@ object YouTubeClient {
             userAgent = PRODUCER_USER_AGENT,
             deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
             videoId = videoId
-        )?.let { parseStream(it, PRODUCER_USER_AGENT) }?.let { return it }
+        )?.let { parseStream(it, PRODUCER_USER_AGENT) }?.let { stream ->
+            val merged = mergeResolvedStreams(primary, stream)
+            if (merged.formats.any { it.isLossless || it.kbps >= 192 } || primary == null) return merged
+            primary = merged
+        }
 
         val iosUa = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         postPlayer(
@@ -862,9 +871,36 @@ object YouTubeClient {
             userAgent = iosUa,
             deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
             videoId = videoId
-        )?.let { parseStream(it, iosUa) }?.let { return it }
+        )?.let { parseStream(it, iosUa) }?.let { stream ->
+            return mergeResolvedStreams(primary, stream)
+        }
 
+        primary?.let { return it }
         throw IllegalStateException("Flux audio temporairement indisponible")
+    }
+
+    private fun mergeResolvedStreams(base: ResolvedStream?, extra: ResolvedStream): ResolvedStream {
+        if (base == null) return extra
+        val byItag = LinkedHashMap<Int, AudioFormat>()
+        for (f in base.formats + extra.formats) {
+            val cur = byItag[f.itag]
+            if (cur == null || (f.isLossless && !cur.isLossless) || f.kbps > cur.kbps ||
+                (f.kbps == cur.kbps && f.sampleRate > cur.sampleRate)
+            ) {
+                byItag[f.itag] = f
+            }
+        }
+        val sorted = byItag.values.sortedWith(
+            compareByDescending<AudioFormat> { it.isLossless }
+                .thenByDescending { it.kbps }
+                .thenByDescending { it.sampleRate }
+        )
+        return ResolvedStream(
+            formats = sorted,
+            loudnessDb = base.loudnessDb ?: extra.loudnessDb,
+            expiresAtMs = minOf(base.expiresAtMs, extra.expiresAtMs),
+            durationSeconds = base.durationSeconds ?: extra.durationSeconds
+        )
     }
 
     private fun parseStream(json: JSONObject, ua: String): ResolvedStream? {
@@ -877,11 +913,16 @@ object YouTubeClient {
             val raw = adaptive.optJSONObject(i) ?: continue
             val url = raw.optString("url")
             val mime = raw.optString("mimeType")
-            val isMp4 = mime.startsWith("audio/mp4")
-            val isWebm = mime.startsWith("audio/webm")
-            if (url.isEmpty() || (!isMp4 && !isWebm)) continue
+            val lowMime = mime.lowercase(Locale.ROOT)
+            val isFlac = lowMime.startsWith("audio/flac") || lowMime.startsWith("audio/x-flac") || lowMime.contains("codecs=\"flac")
+            val isAlac = lowMime.contains("alac")
+            val isMp4 = lowMime.startsWith("audio/mp4")
+            val isWebm = lowMime.startsWith("audio/webm")
+            if (url.isEmpty() || (!isMp4 && !isWebm && !isFlac && !isAlac)) continue
             val itag = raw.optInt("itag")
             val codecLabel = when {
+                isFlac -> "FLAC"
+                isAlac -> "ALAC"
                 isWebm || itag in setOf(249, 250, 251, 774) -> "Opus"
                 else -> "AAC"
             }
@@ -898,7 +939,8 @@ object YouTubeClient {
             val len = raw.optString("contentLength").toLongOrNull() ?: raw.optLong("contentLength", 0L)
             val durMs = raw.optString("approxDurationMs").toDoubleOrNull() ?: raw.optDouble("approxDurationMs", 0.0)
             val durSecs = if (durMs > 1000.0) durMs / 1000.0 else null
-            formats.add(AudioFormat(itag, url, codecLabel, kbps, sr, len, false, ua, durSecs))
+            val depth = if (isFlac || isAlac) (if (sr > 48000) 24 else 16) else null
+            formats.add(AudioFormat(itag, url, codecLabel, kbps, sr, len, false, ua, durSecs, depth))
         }
         val videoDetailsLen = json.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toDoubleOrNull()
         val fmtDur = formats.firstNotNullOfOrNull { it.durationSeconds?.takeIf { d -> d > 1.0 } }
@@ -931,8 +973,11 @@ object YouTubeClient {
             AudioQuality.NORMAL -> formats.firstOrNull { it.itag == 140 }
                 ?: formats.firstOrNull { it.itag == 251 }
                 ?: formats.maxByOrNull { it.kbps }
-            AudioQuality.ZS, AudioQuality.AUTO -> formats.firstOrNull { it.itag == 774 }
-                ?: formats.firstOrNull { it.itag == 141 }
+            AudioQuality.ZS, AudioQuality.AUTO -> formats
+                .filter { it.isLossless }
+                .maxWithOrNull(compareBy<AudioFormat> { it.sampleRate }.thenBy { it.bitDepth ?: 16 }.thenBy { it.kbps })
+                ?: formats.filter { it.itag == 774 || it.itag == 141 || it.kbps >= 256 }
+                    .maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
                 ?: formats.firstOrNull { it.itag == 251 }
                 ?: formats.maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
         } ?: formats.first()
@@ -1139,31 +1184,25 @@ object YouTubeClient {
     }
 
     private fun artistOf(rs: List<JSONObject>, fallback: String?): Triple<String, String?, List<TrackArtist>> {
-        val out = mutableListOf<TrackArtist>()
-        val seen = mutableSetOf<String>()
-        fun appendUnique(name: String, bid: String?) {
-            val clean = name.trim()
-            if (clean.isEmpty()) return
-            if (seen.add(clean.lowercase())) {
-                out.add(TrackArtist(clean, bid))
-            }
-        }
-
+        val raw = mutableListOf<TrackArtist>()
         for (r in rs) {
             if (isArtistRun(r)) {
-                appendUnique(r.optString("text"), browseId(r))
+                val txt = r.optString("text").trim()
+                if (txt.isNotEmpty()) raw.add(TrackArtist(txt, browseId(r)))
             }
         }
         for (name in bylineArtists(rs)) {
-            appendUnique(name, null)
+            val clean = name.trim()
+            if (clean.isNotEmpty()) raw.add(TrackArtist(clean, null))
         }
-        if (out.isEmpty() && !fallback.isNullOrBlank()) {
+        if (raw.isEmpty() && !fallback.isNullOrBlank()) {
             val rawLeft = fallback.split("•").firstOrNull()?.trim().orEmpty()
             for (n in ArtistParser.splitArtistNames(rawLeft)) {
-                appendUnique(n, null)
+                raw.add(TrackArtist(n, null))
             }
-            if (out.isEmpty()) appendUnique(fallback, null)
+            if (raw.isEmpty()) raw.add(TrackArtist(fallback.trim(), null))
         }
+        val out = ArtistParser.merge(raw)
         val artist = if (out.isEmpty()) "Inconnu" else out.joinToString(", ") { it.name }
         val primaryId = out.firstOrNull { !it.browseId.isNullOrEmpty() }?.browseId
         return Triple(artist, primaryId, out)

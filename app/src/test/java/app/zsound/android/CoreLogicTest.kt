@@ -493,7 +493,7 @@ class CoreLogicTest {
         assertEquals("Single", DiscographyHelper.releaseTypeLabel(singleCol))
 
         val nowMs = System.currentTimeMillis()
-        assertEquals("Aujourd'hui", DiscographyHelper.relativeDateLabel(nowMs, 2026, nowMs))
+        assertEquals("Sorti aujourd'hui", DiscographyHelper.relativeDateLabel(nowMs, 2026, nowMs))
         val old2022Ms = nowMs - 4L * 365L * 86_400_000L
         assertFalse(DiscographyHelper.isWithinFreshnessWindow(old2022Ms, 2022, maxDays = 30, nowMs = nowMs))
         assertFalse(DiscographyHelper.isWithinFreshnessWindow(null, 2022, maxDays = 30, nowMs = nowMs))
@@ -599,5 +599,62 @@ class CoreLogicTest {
         )
         assertEquals("v-cmwrv4gSE", rankedHK.firstOrNull()?.id)
         assertFalse(rankedHK.any { it.id == "pSQa-HOYXMU" })
+    }
+
+    @Test
+    fun collabDedupStrictReleaseDatesAndLosslessQualityWork() {
+        val merged = ArtistParser.merge(
+            listOf(TrackArtist("PLK & Hamza", null)),
+            listOf(TrackArtist("Hamza", "UC_HAMZA"))
+        )
+        assertEquals(listOf("PLK", "Hamza"), merged.map { it.name })
+        assertEquals("UC_HAMZA", merged[1].browseId)
+
+        val nowMs = System.currentTimeMillis()
+        val oneDayMs = 86_400_000L
+        val yesterdayMs = nowMs - oneDayMs
+        val threeDaysAgoMs = nowMs - 3L * oneDayMs
+
+        assertTrue(DiscographyHelper.isReleasedToday(nowMs, "", nowMs))
+        assertFalse(DiscographyHelper.isReleasedToday(yesterdayMs, "", nowMs))
+        assertFalse(DiscographyHelper.isReleasedToday(threeDaysAgoMs, "", nowMs))
+        assertFalse(DiscographyHelper.isReleasedToday(null, "Single · 2026", nowMs))
+        assertEquals(
+            ReleaseBadge.NONE,
+            DiscographyHelper.isRecentDrop("Single · 2026", 2026, isTopItem = true, nowMs = nowMs)
+        )
+        assertEquals("Sorti hier", DiscographyHelper.relativeDateLabel(yesterdayMs, 2026, nowMs))
+        val rel3 = DiscographyHelper.relativeDateLabel(threeDaysAgoMs, 2026, nowMs)
+        assertTrue("Unexpected 3-day label: $rel3", rel3 == "Sorti vendredi" || rel3 == "Sorti il y a 3 jours")
+
+        val losslessStream = ResolvedStream(
+            formats = listOf(
+                AudioFormat(140, "https://example.com/140", "AAC", 130, 44100, 2000L, false),
+                AudioFormat(774, "https://example.com/774", "Opus", 256, 48000, 4000L, false),
+                AudioFormat(901, "https://example.com/flac", "FLAC", 1411, 48000, 18000L, false, bitDepth = 24)
+            ),
+            loudnessDb = -3.0,
+            expiresAtMs = nowMs + 3600_000L
+        )
+        val pickedLossless = YouTubeClient.pickFormat(losslessStream, AudioQuality.ZS, isCellular = false)
+        assertEquals("FLAC", pickedLossless?.first?.codec)
+        assertEquals(24, pickedLossless?.first?.bitDepth)
+
+        val highBitrateStream = ResolvedStream(
+            formats = listOf(
+                AudioFormat(140, "https://example.com/140", "AAC", 130, 44100, 2000L, false),
+                AudioFormat(774, "https://example.com/774", "Opus", 256, 48000, 4000L, false)
+            ),
+            loudnessDb = -3.0,
+            expiresAtMs = nowMs + 3600_000L
+        )
+        val pickedHigh = YouTubeClient.pickFormat(highBitrateStream, AudioQuality.ZS, isCellular = false)
+        assertEquals(774, pickedHigh?.first?.itag)
+        assertEquals(256, pickedHigh?.first?.kbps)
+
+        val flacMeta = StreamMeta(AudioQuality.ZS, AudioQuality.ZS, "FLAC", 1411, 48000, "Wi-Fi", bitDepth = 24)
+        assertEquals("FLAC · 24-bit / 48 kHz", flacMeta.honestBadgeText)
+        val opusMeta = StreamMeta(AudioQuality.ZS, AudioQuality.ZS, "Opus", 256, 48000, "Wi-Fi")
+        assertEquals("Opus 256 kbps · 48 kHz", opusMeta.honestBadgeText)
     }
 }

@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +72,7 @@ import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.YouTubeClient
 import app.zsound.android.model.ArtistDiscographyCategory
 import app.zsound.android.model.ArtistPage
+import app.zsound.android.model.ArtistParser
 import app.zsound.android.model.CollectionItem
 import app.zsound.android.model.CollectionKind
 import app.zsound.android.model.CollectionPage
@@ -88,6 +91,7 @@ import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.ShelfSection
 import app.zsound.android.ui.components.ShimmerBox
 import app.zsound.android.ui.components.TrackRow
+import app.zsound.android.ui.theme.CategoryTileIcon
 import app.zsound.android.ui.theme.DominantColorCache
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
@@ -246,33 +250,34 @@ fun CollectionDetailScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     credits.take(4).forEachIndexed { idx, credit ->
                                         val savedThumb = librarySaved.firstOrNull {
-                                            it.kind == CollectionKind.ARTIST &&
-                                                (it.id == credit.browseId || it.title.equals(credit.name, ignoreCase = true))
+                                            it.kind == CollectionKind.ARTIST && (
+                                                (!credit.browseId.isNullOrBlank() && it.id == credit.browseId) ||
+                                                    it.title.equals(credit.name, ignoreCase = true)
+                                                )
                                         }?.thumbnail
-                                        val avatarUrl = savedThumb ?: (if (idx == 0 && thumb.isNotBlank()) thumb else null)
                                         Box(
                                             modifier = Modifier
                                                 .offset(x = (-7 * idx).dp)
                                                 .zIndex((10 - idx).toFloat())
                                                 .size(24.dp)
                                                 .clip(CircleShape)
-                                                .background(colorFromHex(ZSEditorial.accentHex(credit.name)).copy(alpha = 0.88f))
+                                                .background(Color(0xFF18181D))
                                                 .border(1.6.dp, palette.bg, CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (!avatarUrl.isNullOrBlank()) {
+                                            if (!savedThumb.isNullOrBlank()) {
                                                 AsyncImage(
-                                                    model = sizedThumb(avatarUrl, 96),
+                                                    model = sizedThumb(savedThumb, 96),
                                                     contentDescription = credit.name,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize().clip(CircleShape)
                                                 )
                                             } else {
                                                 Text(
-                                                    text = credit.name.take(1).uppercase(),
+                                                    text = ArtistParser.initials(credit.name),
                                                     color = Color.White,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Black
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
@@ -471,6 +476,7 @@ fun ArtistDetailScreen(
     var groupByYear by remember(artistId) { mutableStateOf(false) }
 
     LaunchedEffect(artistId, retryToken) {
+        page = null
         isLoading = true
         errorMsg = null
         val res = runCatching { YouTubeClient.artist(artistId) }
@@ -484,7 +490,8 @@ fun ArtistDetailScreen(
         }
     }
 
-    val artistName = page?.name?.ifBlank { initialName } ?: initialName
+    val artistName = page?.name?.trim()?.takeIf { it.isNotEmpty() && !it.equals("Artiste", ignoreCase = true) }
+        ?: initialName.trim().ifBlank { "Artiste" }
     val songs = page?.topSongs.orEmpty()
     val discog = remember(page, libraryTracks) {
         page?.let { DiscographyHelper.categorize(it, extraTracks = libraryTracks) }
@@ -797,14 +804,19 @@ fun ArtistDetailScreen(
                                     },
                                     label = { Text("Par année", fontSize = 12.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = palette.accent,
-                                        selectedLabelColor = Color.White,
-                                        selectedLeadingIconColor = Color.White,
-                                        containerColor = palette.cardFill,
-                                        labelColor = palette.textSecondary,
+                                        selectedContainerColor = Color.White,
+                                        selectedLabelColor = Color.Black,
+                                        selectedLeadingIconColor = Color.Black,
+                                        containerColor = Color(0xFF141418),
+                                        labelColor = palette.textMuted,
                                         iconColor = palette.textMuted
                                     ),
-                                    border = null,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = groupByYear,
+                                        borderColor = Color.White.copy(alpha = 0.07f),
+                                        selectedBorderColor = Color.Transparent
+                                    ),
                                     shape = CircleShape
                                 )
                             }
@@ -818,14 +830,25 @@ fun ArtistDetailScreen(
                                     FilterChip(
                                         selected = selected,
                                         onClick = { selectedCategory = cat },
-                                        label = { Text(cat.label, fontSize = 13.sp) },
+                                        label = {
+                                            Text(
+                                                cat.label,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            )
+                                        },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = palette.accent,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = palette.cardFill,
-                                            labelColor = palette.textSecondary
+                                            selectedContainerColor = Color.White,
+                                            selectedLabelColor = Color.Black,
+                                            containerColor = Color(0xFF141418),
+                                            labelColor = palette.textMuted
                                         ),
-                                        border = null,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = Color.White.copy(alpha = 0.07f),
+                                            selectedBorderColor = Color.Transparent
+                                        ),
                                         shape = CircleShape
                                     )
                                 }
@@ -1035,6 +1058,15 @@ fun LocalTracksDetailScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (isDownloadsScreen || title == "Titres likés") {
+                        CategoryTileIcon(
+                            icon = if (isDownloadsScreen) Icons.Rounded.ArrowDownward else Icons.Rounded.Favorite,
+                            size = 148.dp,
+                            cornerRadius = 20.dp,
+                            iconSize = 48.dp
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
                     Text(title, color = palette.textPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(subtitle, color = palette.textMuted, fontSize = 13.5.sp)

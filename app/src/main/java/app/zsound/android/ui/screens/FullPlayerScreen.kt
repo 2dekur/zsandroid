@@ -49,6 +49,9 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -56,6 +59,9 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,6 +104,8 @@ import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.RepeatMode
 import app.zsound.android.model.Track
 import app.zsound.android.model.formatTime
+import app.zsound.android.player.AudioOutputInfo
+import app.zsound.android.player.AudioOutputKind
 import app.zsound.android.player.PlaybackClockState
 import app.zsound.android.player.PlayerUiState
 import app.zsound.android.ui.components.OfflineDownloadButton
@@ -118,6 +126,7 @@ private enum class PlayerSurfaceTab { ARTWORK, LYRICS }
 fun FullPlayerScreen(
     state: PlayerUiState,
     clockState: StateFlow<PlaybackClockState>,
+    outputDevice: AudioOutputInfo,
     isLiked: Boolean,
     likedIds: Set<String>,
     offlineUi: OfflineUiSnapshot,
@@ -138,6 +147,7 @@ fun FullPlayerScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onOpenOutputSwitcher: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoreTrack: (Track) -> Unit
 ) {
@@ -377,6 +387,87 @@ fun FullPlayerScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.streamMeta?.let { meta ->
+                    val isOfflineStream = meta.networkLabel == "Hors-ligne"
+                    Text(
+                        text = (if (isOfflineStream) "Hors-ligne · " else "") + meta.honestBadgeText,
+                        color = palette.accentLight,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.16f))
+                            .border(0.7.dp, palette.accentLight.copy(alpha = 0.28f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Box {
+                    val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
+                    val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
+                    Text(
+                        text = label,
+                        color = if (isCustomSpeed) Color.White else palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isCustomSpeed) palette.accent else palette.cardFill)
+                            .border(0.7.dp, palette.edge, CircleShape)
+                            .clickable { showSpeedMenu = true }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                    DropdownMenu(
+                        expanded = showSpeedMenu,
+                        onDismissRequest = { showSpeedMenu = false },
+                        containerColor = palette.surface
+                    ) {
+                        listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
+                            val active = kotlin.math.abs(playbackSpeed - spd) < 0.01f
+                            val itemLabel = if (kotlin.math.abs(spd - 1.0f) < 0.01f) {
+                                "1× (Normal)"
+                            } else {
+                                "${String.format(Locale.US, "%.2g", spd)}×"
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = itemLabel,
+                                        color = if (active) palette.accentLight else palette.textPrimary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (active) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = palette.accentLight,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    showSpeedMenu = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSpeed(spd)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Isolated clock section: 250ms ticks never recompose buttons/artwork
             FullPlayerSeekSection(
                 clockState = clockState,
@@ -423,70 +514,43 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val qualityLabel = state.streamMeta?.let { meta ->
-                        if (meta.networkLabel == "Hors-ligne") "Hors-ligne · ${meta.summaryLine}" else meta.summaryLine
-                    } ?: "Haute qualité"
-                    Text(
-                        text = qualityLabel,
-                        color = if (state.streamMeta?.networkLabel == "Hors-ligne") palette.accentLight else palette.textMuted,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box {
-                        val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
-                        val label = if (!isCustomSpeed) "1×" else "${String.format(Locale.US, "%.2g", playbackSpeed)}×"
-                        Text(
-                            text = label,
-                            color = if (isCustomSpeed) Color.White else palette.textSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (isCustomSpeed) palette.accent else palette.cardFill)
-                                .clickable { showSpeedMenu = true }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                    val outIcon = when (outputDevice.kind) {
+                        AudioOutputKind.BLUETOOTH_HEADSET -> Icons.Rounded.BluetoothAudio
+                        AudioOutputKind.HEADPHONES -> Icons.Rounded.Headphones
+                        AudioOutputKind.SPEAKER_BT -> Icons.Rounded.Speaker
+                        AudioOutputKind.USB_DAC -> Icons.Rounded.Usb
+                        AudioOutputKind.CAR -> Icons.Rounded.DirectionsCar
+                        AudioOutputKind.PHONE -> Icons.Rounded.Smartphone
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (outputDevice.isExternal) palette.accent.copy(alpha = 0.14f) else Color(0xFF121215))
+                            .border(
+                                0.8.dp,
+                                if (outputDevice.isExternal) palette.accentLight.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.07f),
+                                CircleShape
+                            )
+                            .clickable(onClick = onOpenOutputSwitcher)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = outIcon,
+                            contentDescription = "Sortie audio",
+                            tint = if (outputDevice.isExternal) palette.accentLight else palette.textMuted,
+                            modifier = Modifier.size(15.dp)
                         )
-                        DropdownMenu(
-                            expanded = showSpeedMenu,
-                            onDismissRequest = { showSpeedMenu = false },
-                            containerColor = palette.surface
-                        ) {
-                            listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
-                                val active = kotlin.math.abs(playbackSpeed - spd) < 0.01f
-                                val itemLabel = if (kotlin.math.abs(spd - 1.0f) < 0.01f) {
-                                    "1× (Normal)"
-                                } else {
-                                    "${String.format(Locale.US, "%.2g", spd)}×"
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = itemLabel,
-                                            color = if (active) palette.accentLight else palette.textPrimary,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    trailingIcon = if (active) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = null,
-                                                tint = palette.accentLight,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        showSpeedMenu = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectSpeed(spd)
-                                    }
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = outputDevice.name,
+                            color = if (outputDevice.isExternal) palette.accentLight else palette.textMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                     }
                 }
                 IconButton(onClick = { showQueueSheet = true }) {

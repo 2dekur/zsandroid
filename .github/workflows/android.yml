@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.3"
+            VER="0.0.7.4"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,8 +75,9 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Recherche intelligente « remix / mots-clés » : extraction automatique des mots-clés principaux (ex. « hans kazan le remix avec leto et la mano » → remonte en #1 la version studio officielle Dopebwoy — Hans Kazan 2.0 (avec Leto et La Mano 1.9) sans clip/reupload)
-            - Bascule studio ATV généralisée : l'écoute en streaming ET le téléchargement hors-ligne remplacent automatiquement tout clip officiel (`OMV`) d'un Single ou EP par sa piste studio `ATV` avec sa vraie durée
-            - Détection renforcée des pochettes Art Track (`yt3.googleusercontent.com`) et du type vidéo sur les lignes de titres
+            - Refonte OLED noir pur (`#000000`) : tuiles de catégories sobres (`#121215`), icône Téléchargements épurée sans rond blanc opaque, pilules de filtres sobres et contraste uniforme
+            - ZS Quality Lossless : priorité aux flux natifs les plus élevés (`FLAC`/`ALAC` ou `Opus`/`AAC` débit max sans bridage à `130 kbps`), zéro normalisation/fondu forcé et badge honnête codec / débit / kHz
+            - Sortie audio dynamique façon Spotify en bas du lecteur : icône et nom exact de l'appareil connecté (Bluetooth, casque, enceinte, DAC USB, téléphone) avec accès rapide
+            - Correctifs métadonnées & fluidité : comparaison stricte `YYYY-MM-DD` pour `SORTI AUJOURD'HUI`, avatars distincts pour les feats, déduplication des collaborations (`PLK & Hamza`) et en-tête artiste toujours exact
           files: Zsound-android.apk
           make_latest: true

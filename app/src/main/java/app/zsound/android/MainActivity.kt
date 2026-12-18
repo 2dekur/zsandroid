@@ -103,6 +103,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
     val prefs by vm.prefsState.collectAsState()
     val library by vm.libraryState.collectAsState()
     val playerState by vm.playerState.collectAsState()
+    val outputDevice by vm.outputDevice.collectAsState()
     val selectedTab by vm.selectedTab.collectAsState()
     val tabStacks by vm.tabStacks.collectAsState()
     val fullPlayerOpen by vm.fullPlayerOpen.collectAsState()
@@ -509,6 +510,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                 FullPlayerScreen(
                     state = playerState,
                     clockState = vm.clockState,
+                    outputDevice = outputDevice,
                     isLiked = likedIds.contains(track.id),
                     likedIds = likedIds,
                     offlineUi = offlineUi,
@@ -529,6 +531,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                     onToggleShuffle = { vm.player.toggleShuffle() },
                     onCycleRepeat = { vm.player.cycleRepeat() },
                     onSelectSpeed = { vm.setPlaybackSpeed(it) },
+                    onOpenOutputSwitcher = { vm.openOutputSwitcher() },
                     onSelectQueueIndex = { idx -> vm.player.playAt(idx, autoplay = true) },
                     onMoreTrack = { vm.openTrackActions(it) }
                 )

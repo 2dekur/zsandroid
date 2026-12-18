@@ -94,6 +94,24 @@ class PlayerController(
     private val _clock = MutableStateFlow(PlaybackClockState())
     val clock: StateFlow<PlaybackClockState> = _clock.asStateFlow()
 
+    private val outputMonitor = AudioOutputMonitor(context)
+    val outputDevice: StateFlow<AudioOutputInfo> = outputMonitor.outputDevice
+
+    fun openOutputSwitcher() {
+        outputMonitor.openOutputSwitcher()
+    }
+
+    private fun isDirectLosslessMode(): Boolean {
+        val eff = _state.value.streamMeta?.effectiveQuality
+        if (eff != null) return eff == AudioQuality.ZS
+        val prefs = library.prefs.value
+        val req = if (isCellular()) prefs.cellularQuality else prefs.wifiQuality
+        return req == AudioQuality.ZS || (req == AudioQuality.AUTO && !isCellular())
+    }
+
+    private fun effectiveCrossfadeSeconds(): Double =
+        if (isDirectLosslessMode()) 0.0 else library.prefs.value.crossfadeSeconds
+
     private val audioAttrs = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .setUsage(C.USAGE_MEDIA)
@@ -186,6 +204,7 @@ class PlayerController(
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .also { it.skipSilenceEnabled = false }
     }
 
     private fun ensureServiceStarted() {
@@ -379,7 +398,7 @@ class PlayerController(
     private suspend fun loadAndPlay(track: Track, resumeMs: Long, forceNormalQuality: Boolean = false) {
         runCatching {
             val prefs = library.prefs.value
-            val localFile = offline.getLocalAudioFile(track.id)
+            val localFile = offline.getLocalAudioFile(track.id)?.takeIf { it.exists() && it.length() > 1024L }
             if (localFile != null) {
                 val entry = offline.getEntry(track.id)
                 val q = entry?.quality ?: prefs.downloadQuality
@@ -389,7 +408,6 @@ class PlayerController(
                     _clock.update { it.copy(durationSec = authDur) }
                 }
                 activeLoudnessDb = null
-                applyVolume(null)
                 val localUri = Uri.fromFile(localFile).toString()
                 val coverUri = offline.getLocalCoverFile(track.id)?.let(Uri::fromFile)
                 activePlayer.setMediaSource(buildMediaSource(track, localUri, "", artworkUriOverride = coverUri))
@@ -405,10 +423,12 @@ class PlayerController(
                             codec = entry?.codec ?: "AAC",
                             kbps = entry?.kbps ?: 256,
                             sampleRate = entry?.sampleRate ?: 44100,
-                            networkLabel = "Hors-ligne"
+                            networkLabel = "Hors-ligne",
+                            bitDepth = entry?.bitDepth
                         )
                     )
                 }
+                applyVolume(null)
                 return
             }
 
@@ -432,7 +452,6 @@ class PlayerController(
                 _clock.update { it.copy(durationSec = authDur) }
             }
             activeLoudnessDb = resolved.loudnessDb
-            applyVolume(resolved.loudnessDb)
             activePlayer.setMediaSource(buildMediaSource(track, fmt.url, fmt.userAgent))
             if (resumeMs > 1000L) activePlayer.seekTo(resumeMs)
             activePlayer.playbackParameters = PlaybackParameters(prefs.playbackSpeed.toFloat())
@@ -446,10 +465,12 @@ class PlayerController(
                         codec = fmt.codec,
                         kbps = fmt.kbps,
                         sampleRate = fmt.sampleRate,
-                        networkLabel = if (isCell) "Cellulaire" else "Wi-Fi"
+                        networkLabel = if (isCell) "Cellulaire" else "Wi-Fi",
+                        bitDepth = fmt.bitDepth
                     )
                 )
             }
+            applyVolume(resolved.loudnessDb)
         }.onFailure { err ->
             if (_state.value.current?.id == track.id) {
                 _state.update { it.copy(isLoading = false, isBuffering = false, isPlaying = false) }
@@ -650,7 +671,7 @@ class PlayerController(
     }
 
     private fun checkCrossfadeWindow(posSec: Double, durSec: Double) {
-        val cf = library.prefs.value.crossfadeSeconds
+        val cf = effectiveCrossfadeSeconds()
         val s = _state.value
         if (cf <= 0 || !s.isPlaying || s.repeatMode == RepeatMode.ONE || durSec <= cf + 3.0) return
         val remaining = max(0.0, durSec - posSec)
@@ -679,13 +700,13 @@ class PlayerController(
         standbyJob = scope.launch {
             runCatching {
                 val prefs = library.prefs.value
-                val localFile = offline.getLocalAudioFile(nextTrack.id)
+                val localFile = offline.getLocalAudioFile(nextTrack.id)?.takeIf { it.exists() && it.length() > 1024L }
                 if (localFile != null) {
                     val entry = offline.getEntry(nextTrack.id)
                     val q = entry?.quality ?: prefs.downloadQuality
                     standbyLoudnessDb = null
                     standbyAuthoritativeDuration = resolveDuration(nextTrack.seconds, null, null).takeIf { it > 0 }
-                    standbyStreamMeta = StreamMeta(q, q, entry?.codec ?: "AAC", entry?.kbps ?: 256, entry?.sampleRate ?: 44100, "Hors-ligne")
+                    standbyStreamMeta = StreamMeta(q, q, entry?.codec ?: "AAC", entry?.kbps ?: 256, entry?.sampleRate ?: 44100, "Hors-ligne", entry?.bitDepth)
                     standbyPlayer.volume = 0f
                     val coverUri = offline.getLocalCoverFile(nextTrack.id)?.let(Uri::fromFile)
                     standbyPlayer.setMediaSource(buildMediaSource(nextTrack, Uri.fromFile(localFile).toString(), "", artworkUriOverride = coverUri))
@@ -706,7 +727,7 @@ class PlayerController(
                 val (fmt, eff) = YouTubeClient.pickFormat(resolved, req, isCell) ?: return@launch
                 standbyLoudnessDb = resolved.loudnessDb
                 standbyAuthoritativeDuration = resolveDuration(nextTrack.seconds, fmt.durationSeconds ?: resolved.durationSeconds, null).takeIf { it > 0 }
-                standbyStreamMeta = StreamMeta(req, eff, fmt.codec, fmt.kbps, fmt.sampleRate, if (isCell) "Cellulaire" else "Wi-Fi")
+                standbyStreamMeta = StreamMeta(req, eff, fmt.codec, fmt.kbps, fmt.sampleRate, if (isCell) "Cellulaire" else "Wi-Fi", fmt.bitDepth)
                 standbyPlayer.volume = 0f
                 standbyPlayer.setMediaSource(buildMediaSource(nextTrack, fmt.url, fmt.userAgent))
                 standbyPlayer.prepare()
@@ -894,6 +915,7 @@ class PlayerController(
     }
 
     private fun gainFor(loudnessDb: Double?): Float {
+        if (isDirectLosslessMode()) return 1.0f
         if (library.prefs.value.normalizeVolume && loudnessDb != null && loudnessDb > 0) {
             return min(1.0f, max(0.25f, 10.0.pow(-loudnessDb / 20.0).toFloat()))
         }
