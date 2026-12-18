@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.2"
+            VER="0.0.7.3"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,9 +75,8 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Recherche & catalogue complets façon Spotify : prise en compte du « Meilleur résultat » Titre, expansion automatique des nouveaux Singles/Albums et recherche de secours sur les titres Art Track « - Topic » pour retrouver toutes les dernières sorties dès le jour J
-            - Version studio audio prioritaire : détection native des clips officiels (`OMV`) vs pistes studio (`ATV`), filtrage automatique des clips dans la recherche et bascule transparente vers la version son studio à la lecture
-            - Flux des sorties enrichi : intégration directe des sorties officielles de la semaine dans l'Accueil et le Radar des sorties
-            - Résolution audio multi-clients renforcée pour garantir la disponibilité des titres les plus récents
+            - Recherche intelligente « remix / mots-clés » : extraction automatique des mots-clés principaux (ex. « hans kazan le remix avec leto et la mano » → remonte en #1 la version studio officielle Dopebwoy — Hans Kazan 2.0 (avec Leto et La Mano 1.9) sans clip/reupload)
+            - Bascule studio ATV généralisée : l'écoute en streaming ET le téléchargement hors-ligne remplacent automatiquement tout clip officiel (`OMV`) d'un Single ou EP par sa piste studio `ATV` avec sa vraie durée
+            - Détection renforcée des pochettes Art Track (`yt3.googleusercontent.com`) et du type vidéo sur les lignes de titres
           files: Zsound-android.apk
           make_latest: true

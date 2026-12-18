@@ -563,5 +563,41 @@ class CoreLogicTest {
         val parsed = YouTubeClient.parseSearchAllJson(JSONObject(cardSongJson))
         assertEquals("newVid99", parsed.songs.firstOrNull()?.id)
         assertFalse(parsed.songs.first().isMusicVideo)
+
+        assertEquals(
+            "hans kazan leto la mano",
+            AudioVersionFilter.coreSearchQuery("hans kazan le remix avec leto et la mano")
+        )
+        val russRemix = Track(
+            id = "6SvQqnP7LcI",
+            title = "Hans Kazan (Remix) (avec Russ Millions et ArrDee)",
+            artist = "Dopebwoy",
+            album = "Hans Kazan",
+            albumId = "MPREb_EIzlKYtfmU3",
+            thumbnail = "https://yt3.googleusercontent.com/art=w544-h544",
+            isMusicVideo = false
+        )
+        val reyukUgc = Track(
+            id = "pSQa-HOYXMU",
+            title = "Hans Kazan ft. LaMano1.9 , Leto (REMIX)",
+            artist = "Reyuk",
+            thumbnail = "https://i.ytimg.com/vi/pSQa-HOYXMU/hqdefault.jpg",
+            isMusicVideo = true
+        )
+        val hans20Atv = Track(
+            id = "v-cmwrv4gSE",
+            title = "Hans Kazan 2.0 (avec Leto et La Mano 1.9)",
+            artist = "Dopebwoy",
+            album = "Hans Kazan",
+            albumId = "MPREb_EIzlKYtfmU3",
+            thumbnail = "https://yt3.googleusercontent.com/art2=w544-h544",
+            isMusicVideo = false
+        )
+        val rankedHK = AudioVersionFilter.filterAndRankStudio(
+            listOf(reyukUgc, russRemix, hans20Atv),
+            "hans kazan le remix avec leto et la mano"
+        )
+        assertEquals("v-cmwrv4gSE", rankedHK.firstOrNull()?.id)
+        assertFalse(rankedHK.any { it.id == "pSQa-HOYXMU" })
     }
 }

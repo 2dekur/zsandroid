@@ -218,7 +218,7 @@ object AudioVersionFilter {
         var score = if (isExplicitClip(track)) -180 else 120
         if (!track.albumId.isNullOrEmpty() || track.album.isNotEmpty()) score += 35
         val thumbLow = track.thumbnail.lowercase(Locale.ROOT)
-        if (thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com")) {
+        if (thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com")) {
             score += 25
         } else if (thumbLow.contains("i.ytimg.com")) {
             score -= 20
@@ -234,6 +234,20 @@ object AudioVersionFilter {
             }
         }
         return score
+    }
+
+    fun coreSearchQuery(query: String): String? {
+        val stopWords = setOf(
+            "remix", "version", "avec", "feat", "feat.", "ft", "ft.", "featuring",
+            "son", "audio", "officiel", "officielle", "official", "clip", "video",
+            "vidéo", "le", "les", "du", "des", "et", "un", "une"
+        )
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return null
+        val kept = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() && !stopWords.contains(it.lowercase(Locale.ROOT)) }
+        val joined = kept.joinToString(" ")
+        if (kept.size < 2 || joined.equals(trimmed, ignoreCase = true)) return null
+        return joined
     }
 
     fun filterAndRankStudio(tracks: List<Track>, query: String? = null): List<Track> {

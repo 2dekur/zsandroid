@@ -104,6 +104,7 @@ class PlayerController(
     var onSessionPlayerChanged: ((Player) -> Unit)? = null
 
     private val streamCache = mutableMapOf<String, ResolvedStream>()
+    private val upgradedStudioIds = mutableSetOf<String>()
     private var originalOrder: List<Track>? = null
     private var loadJob: Job? = null
     private var standbyJob: Job? = null
@@ -424,7 +425,8 @@ class PlayerController(
             val (fmt, effective) = YouTubeClient.pickFormat(resolved, requested, isCell)
                 ?: throw IllegalStateException("Aucun flux audio disponible")
 
-            val authDur = resolveDuration(track.seconds, fmt.durationSeconds ?: resolved.durationSeconds, null)
+            val trackSecs = if (upgradedStudioIds.contains(track.id)) 0 else track.seconds
+            val authDur = resolveDuration(trackSecs, fmt.durationSeconds ?: resolved.durationSeconds, null)
             if (authDur > 0) {
                 activeAuthoritativeDuration = authDur
                 _clock.update { it.copy(durationSec = authDur) }
@@ -912,6 +914,7 @@ class PlayerController(
         val res = resolveCached(targetId)
         if (targetId != track.id) {
             streamCache[track.id] = res
+            upgradedStudioIds.add(track.id)
         }
         return res
     }

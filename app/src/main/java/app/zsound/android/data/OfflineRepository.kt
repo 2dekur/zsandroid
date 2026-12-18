@@ -2,6 +2,7 @@ package app.zsound.android.data
 
 import android.content.Context
 import app.zsound.android.model.AudioQuality
+import app.zsound.android.model.AudioVersionFilter
 import app.zsound.android.model.LyricsResult
 import app.zsound.android.model.OfflineLibraryIndex
 import app.zsound.android.model.OfflineTrackEntry
@@ -195,7 +196,11 @@ class OfflineRepository(private val context: Context) {
         val safeId = safeFileId(tid)
         val partFile = File(offlineDir, "$safeId.part")
         return try {
-            val resolved = YouTubeClient.resolveAudio(tid)
+            var streamTid = tid
+            if (AudioVersionFilter.isExplicitClip(track)) {
+                YouTubeClient.findStudioVersion(track)?.let { streamTid = it.id }
+            }
+            val resolved = YouTubeClient.resolveAudio(streamTid)
             val directFormats = resolved.formats.filter { !it.isHLS }
             val source = ResolvedStream(
                 formats = directFormats.ifEmpty { resolved.formats },

@@ -294,7 +294,11 @@ object YouTubeClient {
         val now = System.currentTimeMillis()
         searchMemCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { return@coroutineScope it.value }
 
+        val coreQ = AudioVersionFilter.coreSearchQuery(query)
         val songsDeferred = async { runCatching { search(query) }.getOrNull() }
+        val coreSongsDeferred = async {
+            if (coreQ != null) runCatching { search(coreQ) }.getOrDefault(emptyList()) else emptyList()
+        }
         val unfilteredDeferred = async {
             runCatching {
                 val body = JSONObject().apply {
@@ -306,8 +310,9 @@ object YouTubeClient {
         }
 
         val songsOnly = songsDeferred.await().orEmpty()
+        val coreSongs = coreSongsDeferred.await()
         val unfiltered = unfilteredDeferred.await()
-        if (songsOnly.isEmpty() && unfiltered == null) {
+        if (songsOnly.isEmpty() && coreSongs.isEmpty() && unfiltered == null) {
             throw IllegalStateException("Impossible d'effectuer la recherche.")
         }
 
@@ -316,7 +321,10 @@ object YouTubeClient {
 
         val combined = mutableListOf<Track>()
         // parsed.songs already puts Top Result Song (if any) first and excludes Vidéos shelf
-        combined.addAll(songsOnly)
+        combined.addAll(coreSongs)
+        songsOnly.forEach { tr ->
+            if (combined.none { it.id == tr.id }) combined.add(tr)
+        }
         parsed.songs.forEach { tr ->
             if (combined.none { it.id == tr.id }) combined.add(tr)
         }
@@ -1050,7 +1058,8 @@ object YouTubeClient {
             ?.optJSONObject("musicPlayButtonRenderer")
             ?.optJSONObject("playNavigationEndpoint")
             ?.optJSONObject("watchEndpoint")
-        val isVideo = isVideoType(musicVideoType(overlayWatch)) || AudioVersionFilter.isClipTitle(resolvedTitle)
+        val titleWatch = runs(textCols.firstOrNull()).firstOrNull()?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
+        val isVideo = isVideoType(musicVideoType(overlayWatch) ?: musicVideoType(titleWatch)) || AudioVersionFilter.isClipTitle(resolvedTitle)
         val thumb = thumbs(r).ifEmpty { fallbackThumb.orEmpty() }
         return Track(
             id = vid,
