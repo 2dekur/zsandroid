@@ -75,6 +75,14 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* optional notification controls permission */ }
 
+    private val backupImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vm.importBackupFromUri(this, uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -93,13 +101,21 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ZsoundAppRoot(vm = vm)
+            ZsoundAppRoot(
+                vm = vm,
+                onPickBackupFile = {
+                    backupImportLauncher.launch(arrayOf("*/*"))
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun ZsoundAppRoot(vm: ZsoundViewModel) {
+private fun ZsoundAppRoot(
+    vm: ZsoundViewModel,
+    onPickBackupFile: () -> Unit
+) {
     val prefs by vm.prefsState.collectAsState()
     val library by vm.libraryState.collectAsState()
     val playerState by vm.playerState.collectAsState()
@@ -114,6 +130,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
     val offlineEntries by vm.offlineEntries.collectAsState()
     val offlineProgress by vm.offlineProgress.collectAsState()
     val offlineBytes by vm.offlineBytes.collectAsState()
+    val pendingRedownloads by vm.pendingRedownloadTracks.collectAsState()
     val context = LocalContext.current
     val artistPicker by vm.artistPicker.collectAsState()
     val trackActionTarget by vm.trackActionTarget.collectAsState()
@@ -422,6 +439,7 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         updateState = updateState,
                         offlineCount = offlineEntries.size,
                         offlineBytes = offlineBytes,
+                        pendingRedownloadCount = pendingRedownloads.size,
                         bottomPadding = bottomClearance,
                         palette = palette,
                         onThemeChange = { vm.setThemeMode(it) },
@@ -435,10 +453,18 @@ private fun ZsoundAppRoot(vm: ZsoundViewModel) {
                         onAutoplayChange = { vm.setAutoplay(it) },
                         onCrossfadeChange = { vm.setCrossfade(it) },
                         onSpeedChange = { vm.setPlaybackSpeed(it) },
+                        onEqEnabledChange = { vm.setEqEnabled(it) },
+                        onEqPresetChange = { vm.setEqPreset(it) },
+                        onEqBandChange = { idx, gain -> vm.setEqBand(idx, gain) },
+                        onBassBoostChange = { vm.setBassBoost(it) },
+                        onResetEq = { vm.resetEq() },
                         onFridayRadarNotifChange = { vm.setFridayRadarNotifications(it) },
                         onOpenImportSheet = { vm.openImportSheet() },
                         onExportJson = { vm.exportPlaylistsAndShare(context, asJson = true) },
                         onExportM3u = { vm.exportPlaylistsAndShare(context, asJson = false) },
+                        onExportBackup = { vm.exportBackupAndShare(context) },
+                        onImportBackup = onPickBackupFile,
+                        onRedownloadPending = { vm.redownloadPendingOffline() },
                         onCheckUpdates = { vm.checkForUpdates() },
                         onInstallUpdate = { vm.downloadAndInstallUpdate(context) }
                     )

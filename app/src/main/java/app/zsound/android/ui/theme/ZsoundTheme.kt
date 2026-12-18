@@ -238,6 +238,32 @@ fun GlassSurface(
     }
 }
 
+/**
+ * Lightweight dark Liquid Glass surface tuned for 120 Hz scrolling lists & tiles:
+ * `#141418` semi-opaque tint, thin specular reflection (`0.08 -> 0.02`), and `1.dp` translucent border.
+ */
+fun Modifier.darkLiquidGlass(
+    cornerRadius: Dp = 12.dp,
+    tint: Color = Color(0xFF141418),
+    tintAlpha: Float = 0.86f,
+    borderAlpha: Float = 0.12f
+): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    return this
+        .clip(shape)
+        .background(tint.copy(alpha = tintAlpha))
+        .background(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.08f),
+                    Color.White.copy(alpha = 0.02f),
+                    Color.Transparent
+                )
+            )
+        )
+        .border(1.dp, Color.White.copy(alpha = borderAlpha), shape)
+}
+
 @Composable
 fun CategoryTileIcon(
     icon: ImageVector,
@@ -247,17 +273,10 @@ fun CategoryTileIcon(
     tint: Color = Color.White,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
             .size(size)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF18181D), Color(0xFF0E0E11))
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.06f), shape),
+            .darkLiquidGlass(cornerRadius = cornerRadius, tint = Color(0xFF141418), tintAlpha = 0.88f, borderAlpha = 0.12f),
         contentAlignment = Alignment.Center
     ) {
         Icon(

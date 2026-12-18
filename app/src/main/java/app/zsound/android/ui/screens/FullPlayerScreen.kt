@@ -525,10 +525,15 @@ fun FullPlayerScreen(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (outputDevice.isExternal) palette.accent.copy(alpha = 0.14f) else Color(0xFF121215))
+                            .background(if (outputDevice.isExternal) palette.accent.copy(alpha = 0.20f) else Color(0xFF141418).copy(alpha = 0.86f))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f), Color.Transparent)
+                                )
+                            )
                             .border(
                                 0.8.dp,
-                                if (outputDevice.isExternal) palette.accentLight.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.07f),
+                                if (outputDevice.isExternal) palette.accentLight.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
                                 CircleShape
                             )
                             .clickable(onClick = onOpenOutputSwitcher)

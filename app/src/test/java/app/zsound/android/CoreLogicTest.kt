@@ -659,4 +659,51 @@ class CoreLogicTest {
         val opusMeta = StreamMeta(AudioQuality.ZS, AudioQuality.ZS, "Opus", 256, 48000, "Wi-Fi")
         assertEquals("Opus 256 kbps · 48 kHz", opusMeta.honestBadgeText)
     }
+
+    @Test
+    fun v0075ExtractorStrictDedupFridayKeyAndBackupWork() {
+        val clip = Track("d-clip", "Vampire (Clip officiel)", "Favé", seconds = 181, thumbnail = "https://i.ytimg.com/vi/d-clip/hqdefault.jpg", isMusicVideo = true)
+        val viz = Track("d-viz", "Vampire (Visualizer)", "Favé", seconds = 182, thumbnail = "https://i.ytimg.com/vi/d-viz/hqdefault.jpg")
+        val lyrics = Track("d-lyr", "Vampire (Lyrics)", "Favé", seconds = 180, thumbnail = "https://i.ytimg.com/vi/d-lyr/hqdefault.jpg")
+        val official = Track("d-off", "Vampire", "Favé", album = "Vampire - Single", seconds = 181, thumbnail = "https://lh3.googleusercontent.com/cover=w544-h544")
+        val deduped = AudioVersionFilter.deduplicateTracks(listOf(clip, viz, lyrics, official), preserveOrder = true)
+        assertEquals(1, deduped.size)
+        assertEquals("d-off", deduped[0].id)
+        assertEquals("Vampire", deduped[0].title)
+
+        val altDur = Track("d-live", "Vampire", "Favé", album = "Vampire Live", seconds = 215, thumbnail = "https://lh3.googleusercontent.com/cover2=w544-h544")
+        assertEquals(2, AudioVersionFilter.deduplicateTracks(listOf(official, altDur), preserveOrder = true).size)
+        assertEquals("Fin Décembre", AudioVersionFilter.cleanTitle("Fin Décembre (Lyrics)"))
+        assertTrue(AudioVersionFilter.isOfficialSquareThumb("https://lh3.googleusercontent.com/abc=w544-h544"))
+        assertTrue(AudioVersionFilter.isVideoThumb("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        assertEquals("2026-12-18", DiscographyHelper.fridayWeekKey(fmt.parse("2026-12-18")!!.time))
+        assertEquals("2026-12-18", DiscographyHelper.fridayWeekKey(fmt.parse("2026-12-19")!!.time))
+        assertEquals("2026-12-11", DiscographyHelper.fridayWeekKey(fmt.parse("2026-12-17")!!.time))
+
+        val stream = ResolvedStream(
+            formats = listOf(
+                AudioFormat(234, "https://example.com/hls", "AAC HLS", 128, 44100, 0L, true),
+                AudioFormat(140, "https://example.com/140", "AAC", 128, 44100, 2000L, false),
+                AudioFormat(774, "https://example.com/774", "Opus", 256, 48000, 4000L, false)
+            ),
+            loudnessDb = -2.0,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L
+        )
+        val picked = app.zsound.android.data.ZsoundAudioExtractor.pickFormat(stream, AudioQuality.ZS, isCellular = false)
+        assertEquals(774, picked?.first?.itag)
+        assertEquals("Opus", picked?.first?.codec)
+
+        val backup = app.zsound.android.data.BackupManager.buildPortableBackup(
+            library = app.zsound.android.data.LibraryPayload(likes = listOf(official)),
+            prefs = app.zsound.android.data.UserPrefs(eqEnabled = true, eqPreset = app.zsound.android.player.EQPreset.HIP_HOP),
+            downloadedTracks = listOf(official)
+        )
+        val encoded = kotlinx.serialization.json.Json.encodeToString(app.zsound.android.data.ZsoundPortableBackup.serializer(), backup)
+        val decoded = app.zsound.android.data.BackupManager.decodeBackup(encoded)
+        assertNotNull(decoded)
+        assertEquals(1, decoded?.downloadedTrackManifest?.size)
+        assertEquals("hip_hop", decoded?.preferences?.eqPreset)
+    }
 }

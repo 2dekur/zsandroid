@@ -27,10 +27,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -38,6 +40,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import app.zsound.android.player.EQPreset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,12 +68,14 @@ import app.zsound.android.ui.viewmodel.UpdateUiState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     prefs: UserPrefs,
     updateState: UpdateUiState,
     offlineCount: Int,
     offlineBytes: Long,
+    pendingRedownloadCount: Int,
     bottomPadding: Dp,
     palette: ZSPalette,
     onThemeChange: (AppThemeMode) -> Unit,
@@ -83,14 +89,23 @@ fun SettingsScreen(
     onAutoplayChange: (Boolean) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
     onSpeedChange: (Float) -> Unit,
+    onEqEnabledChange: (Boolean) -> Unit,
+    onEqPresetChange: (EQPreset) -> Unit,
+    onEqBandChange: (Int, Double) -> Unit,
+    onBassBoostChange: (Double) -> Unit,
+    onResetEq: () -> Unit,
     onFridayRadarNotifChange: (Boolean) -> Unit,
     onOpenImportSheet: () -> Unit,
     onExportJson: () -> Unit,
     onExportM3u: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onRedownloadPending: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit
 ) {
     var askClearAllOffline by remember { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding),
@@ -175,7 +190,41 @@ fun SettingsScreen(
         }
 
         item(key = "playback_section") {
-            SettingsCard(title = "LECTURE", palette = palette) {
+            SettingsCard(title = "AUDIO & ÉGALISEUR", palette = palette) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (prefs.eqEnabled) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable { showEqSheet = true }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Égaliseur 6 bandes & Bass Boost",
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (prefs.eqEnabled) {
+                                "${prefs.eqPreset.title} · Appliqué automatiquement"
+                            } else {
+                                "Désactivé (géré uniquement ici)"
+                            },
+                            color = if (prefs.eqEnabled) palette.accentLight else palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "Régler",
+                        color = palette.accentLight,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 8.dp))
                 ToggleRow(
                     title = "Normalisation du son",
                     subtitle = "Équilibre le volume entre les titres (désactivé en ZS Quality)",
@@ -382,6 +431,52 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "backup_section") {
+            SettingsCard(title = "DONNÉES & SAUVEGARDE", palette = palette) {
+                Text(
+                    text = "Android Auto Backup actif : likes, playlists, réglages, EQ et liste hors-ligne sont sauvegardés automatiquement (sans les fichiers audio lourds).",
+                    color = palette.textMuted,
+                    fontSize = 12.sp
+                )
+                if (pendingRedownloadCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onRedownloadPending,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Retélécharger mes $pendingRedownloadCount titres hors-ligne",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportBackup,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Exporter .zsound", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackup,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Importer .zsound", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
         item(key = "updates_section") {
             SettingsCard(title = "MISES À JOUR (SANS PC)", palette = palette) {
                 Row(
@@ -466,6 +561,106 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showEqSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showEqSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.surface,
+            contentColor = palette.textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Égaliseur",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onResetEq) {
+                        Text("Réinitialiser", color = palette.accentLight, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                ToggleRow(
+                    title = "Activer l'égaliseur",
+                    subtitle = "Appliqué automatiquement à chaque morceau et hors-ligne",
+                    checked = prefs.eqEnabled,
+                    palette = palette,
+                    onCheckedChange = onEqEnabledChange
+                )
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(EQPreset.entries.size) { idx ->
+                        val preset = EQPreset.entries[idx]
+                        if (preset != EQPreset.CUSTOM) {
+                            val active = prefs.eqPreset == preset
+                            Text(
+                                text = preset.title,
+                                color = if (active) Color.Black else palette.textMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) Color.White else Color(0xFF18181D))
+                                    .clickable { onEqPresetChange(preset) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                EQPreset.bandLabels.forEachIndexed { idx, label ->
+                    val valDb = prefs.eqBands.getOrElse(idx) { 0.0 }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "$label Hz",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(54.dp)
+                        )
+                        Slider(
+                            value = valDb.toFloat().coerceIn(-12f, 12f),
+                            onValueChange = { onEqBandChange(idx, it.toDouble()) },
+                            valueRange = -12f..12f,
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = palette.accent,
+                                inactiveTrackColor = palette.cardFillStrong
+                            )
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%+.0f dB", valDb),
+                            color = if (prefs.eqEnabled) palette.accentLight else palette.textMuted,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.width(46.dp),
+                            textAlign = TextAlign.End
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Bass Boost", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(String.format(Locale.US, "+%.1f dB", prefs.bassBoostDb), color = palette.accentLight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(
+                    value = prefs.bassBoostDb.toFloat().coerceIn(0f, 6f),
+                    onValueChange = { onBassBoostChange(it.toDouble()) },
+                    valueRange = 0f..6f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.cardFillStrong
+                    )
+                )
             }
         }
     }

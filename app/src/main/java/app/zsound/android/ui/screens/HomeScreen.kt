@@ -54,6 +54,7 @@ import app.zsound.android.ui.components.TrackCard
 import app.zsound.android.ui.theme.ZSPalette
 import app.zsound.android.ui.theme.ZsoundLogoMark
 import app.zsound.android.ui.theme.colorFromHex
+import app.zsound.android.ui.theme.darkLiquidGlass
 import app.zsound.android.ui.viewmodel.HomeUiState
 import app.zsound.android.ui.viewmodel.ReleaseRadarUiState
 import coil.compose.AsyncImage
@@ -247,6 +248,55 @@ fun HomeScreen(
                 }
             }
 
+            if (library.likes.isNotEmpty() || library.recents.isNotEmpty()) {
+                item(key = "for_you_glass") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Conçu pour toi",
+                            color = palette.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item(key = "fy_discover") {
+                                ForYouGlassCard(
+                                    title = "Découvertes de la semaine",
+                                    subtitle = "Pépites personnalisées",
+                                    palette = palette,
+                                    onClick = onOpenReleaseRadar
+                                )
+                            }
+                            item(key = "fy_mix") {
+                                ForYouGlassCard(
+                                    title = "Mix du moment",
+                                    subtitle = "Adapté à cette heure",
+                                    palette = palette,
+                                    onClick = { zsMixes.firstOrNull()?.let(onOpenMix) }
+                                )
+                            }
+                            if (library.recents.isNotEmpty()) {
+                                item(key = "fy_loop") {
+                                    ForYouGlassCard(
+                                        title = "En boucle",
+                                        subtitle = "${library.recents.size.coerceAtMost(20)} titres",
+                                        palette = palette,
+                                        onClick = {
+                                            val first = library.recents.first()
+                                            onPlayTrack(first, library.recents.take(20), "En boucle")
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (resumeTracks.isNotEmpty()) {
                 item(key = "reprendre") {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -418,8 +468,12 @@ private fun QuickGridCard(
     Row(
         modifier = modifier
             .height(54.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isActive) palette.accent.copy(alpha = 0.24f) else palette.cardFill)
+            .darkLiquidGlass(
+                cornerRadius = 10.dp,
+                tint = if (isActive) palette.accent else Color(0xFF141418),
+                tintAlpha = if (isActive) 0.28f else 0.86f,
+                borderAlpha = if (isActive) 0.28f else 0.12f
+            )
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -442,6 +496,47 @@ private fun QuickGridCard(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun ForYouGlassCard(
+    title: String,
+    subtitle: String,
+    palette: ZSPalette,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(148.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(148.dp)
+                .darkLiquidGlass(cornerRadius = 14.dp, tint = Color(0xFF141418), tintAlpha = 0.88f, borderAlpha = 0.12f)
+                .padding(12.dp)
+        ) {
+            ZsoundLogoMark(size = 20.dp, modifier = Modifier.align(Alignment.TopStart))
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            color = palette.textMuted,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

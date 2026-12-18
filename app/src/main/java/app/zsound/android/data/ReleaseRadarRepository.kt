@@ -30,6 +30,8 @@ import java.util.TimeZone
 @Serializable
 private data class DiskRadarPayload(
     val savedAtMs: Long,
+    val fridayKey: String? = null,
+    val dayKey: String? = null,
     val items: List<ReleaseRadarItem>
 )
 
@@ -42,6 +44,10 @@ class ReleaseRadarRepository(context: Context) {
 
     @Volatile
     private var lastLoadedAtMs: Long = 0L
+    @Volatile
+    private var cachedFridayKey: String? = null
+    @Volatile
+    private var cachedDayKey: String? = null
 
     init {
         readDiskCache()
@@ -51,26 +57,50 @@ class ReleaseRadarRepository(context: Context) {
         if (!cacheFile.exists()) return
         val parsed = runCatching { json.decodeFromString<DiskRadarPayload>(cacheFile.readText()) }.getOrNull() ?: return
         val now = System.currentTimeMillis()
+        val curFriday = DiscographyHelper.fridayWeekKey(now)
+        val curDay = DiscographyHelper.localDayKey(now)
+        // Auto-invalidate every Friday (and each new release day)
+        if (parsed.fridayKey != curFriday || parsed.dayKey != curDay) {
+            runCatching { cacheFile.delete() }
+            _items.value = emptyList()
+            lastLoadedAtMs = 0L
+            cachedFridayKey = null
+            cachedDayKey = null
+            return
+        }
         _items.value = parsed.items.filter {
-            DiscographyHelper.isWithinFreshnessWindow(it.releaseDateMs, it.releaseYear, maxDays = 30, nowMs = now)
+            it.releaseDateMs != null && DiscographyHelper.isWithinFreshnessWindow(it.releaseDateMs, it.releaseYear, maxDays = 21, nowMs = now)
         }
         lastLoadedAtMs = parsed.savedAtMs
+        cachedFridayKey = parsed.fridayKey
+        cachedDayKey = parsed.dayKey
     }
 
     private fun saveDiskCache(list: List<ReleaseRadarItem>) {
         val now = System.currentTimeMillis()
+        val fKey = DiscographyHelper.fridayWeekKey(now)
+        val dKey = DiscographyHelper.localDayKey(now)
         lastLoadedAtMs = now
+        cachedFridayKey = fKey
+        cachedDayKey = dKey
         runCatching {
-            cacheFile.writeText(json.encodeToString(DiskRadarPayload(now, list)))
+            cacheFile.writeText(json.encodeToString(DiskRadarPayload(now, fKey, dKey, list)))
         }
     }
 
-    fun isStale(): Boolean = _items.value.isEmpty() || (System.currentTimeMillis() - lastLoadedAtMs) > 3 * 3600_000L
+    fun isStale(): Boolean {
+        val now = System.currentTimeMillis()
+        if (cachedFridayKey != DiscographyHelper.fridayWeekKey(now) || cachedDayKey != DiscographyHelper.localDayKey(now)) {
+            return true
+        }
+        return _items.value.isEmpty() || (now - lastLoadedAtMs) > 2 * 3600_000L
+    }
 
     fun itemFor(collectionId: String): ReleaseRadarItem? =
         _items.value.firstOrNull { it.id == collectionId || it.collection.id == collectionId }
 
     private data class ItunesHint(val normTitle: String, val dateMs: Long, val releaseType: String?)
+    private data class EditorialHint(val title: String, val artist: String, val dateMs: Long, val releaseType: String, val coverUrl: String)
 
     suspend fun refresh(library: LibraryPayload, force: Boolean = true): List<ReleaseRadarItem> = withContext(Dispatchers.IO) {
         if (!force && !isStale()) return@withContext _items.value
@@ -81,10 +111,6 @@ class ReleaseRadarRepository(context: Context) {
 
         val followed = library.saved.filter { it.kind == CollectionKind.ARTIST }
         val topArtists = RecommendationEngine.topRecommendedArtists(library.recommendationState, 5)
-        if (followed.isEmpty() && topArtists.isEmpty()) {
-            _items.value = emptyList()
-            return@withContext emptyList()
-        }
 
         val targets = mutableListOf<Pair<String, String>>()
         val seenIds = HashSet<String>()
@@ -110,6 +136,7 @@ class ReleaseRadarRepository(context: Context) {
         val now = System.currentTimeMillis()
         val collected = coroutineScope {
             val globalNewDeferred = async { runCatching { YouTubeClient.newReleases() }.getOrDefault(emptyList()) }
+            val editorialDeferred = async { fetchEditorialFRReleases(now) }
             val hintsByArtist = java.util.concurrent.ConcurrentHashMap<String, List<ItunesHint>>()
             val perArtist = targets.map { (artistId, artistName) ->
                 async {
@@ -183,6 +210,42 @@ class ReleaseRadarRepository(context: Context) {
                     out
                 }
             }.awaitAll().flatten().toMutableList()
+            val editorialDrops = editorialDeferred.await().take(12)
+            val resolvedEditorial = editorialDrops.map { drop ->
+                async {
+                    val res = runCatching { YouTubeClient.searchAll("${drop.title} ${drop.artist}") }.getOrNull() ?: return@async null
+                    val needle = normalizeTitle(drop.title)
+                    val col = res.albums.firstOrNull { c ->
+                        val t = normalizeTitle(c.title)
+                        needle.isNotEmpty() && (t == needle || t.contains(needle) || needle.contains(t))
+                    } ?: res.albums.firstOrNull() ?: return@async null
+                    val yr = Calendar.getInstance().apply { timeInMillis = drop.dateMs }.get(Calendar.YEAR)
+                    val isToday = DiscographyHelper.isReleasedToday(drop.dateMs, "", nowMs = now)
+                    val days = ((now - drop.dateMs) / 86_400_000L).toInt()
+                    val badge = when {
+                        isToday -> ReleaseBadge.TODAY
+                        days in 1..7 -> ReleaseBadge.NEW
+                        else -> ReleaseBadge.NONE
+                    }
+                    val enriched = col.copy(
+                        title = col.title.ifBlank { drop.title },
+                        thumbnail = col.thumbnail.ifBlank { drop.coverUrl }
+                    )
+                    ReleaseRadarItem(
+                        id = enriched.id,
+                        collection = enriched,
+                        artistName = drop.artist,
+                        artistId = res.artists.firstOrNull()?.id.orEmpty(),
+                        releaseYear = yr,
+                        releaseDateMs = drop.dateMs,
+                        releaseType = drop.releaseType,
+                        badge = badge,
+                        sortScore = (drop.dateMs / 1000L).toInt()
+                    )
+                }
+            }.awaitAll().filterNotNull()
+            perArtist.addAll(resolvedEditorial)
+
             val globalDrops = globalNewDeferred.await()
             val curYr = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.YEAR)
             for (col in globalDrops) {
@@ -222,18 +285,69 @@ class ReleaseRadarRepository(context: Context) {
             perArtist
         }
 
+        val datedCount = collected.count { it.releaseDateMs != null }
+        val filtered = if (datedCount >= 3) collected.filter { it.releaseDateMs != null } else collected
+        val targetIds = targets.mapTo(HashSet()) { it.first }
         val seenCol = HashSet<String>()
         val seenNorm = HashSet<String>()
-        val sorted = collected
-            .sortedWith(compareByDescending<ReleaseRadarItem> { it.sortScore }.thenBy { it.collection.title.lowercase(Locale.ROOT) })
+        val sorted = filtered
+            .sortedWith(
+                compareByDescending<ReleaseRadarItem> {
+                    it.releaseDateMs?.let { ms -> DiscographyHelper.localDayKey(ms) } ?: ""
+                }
+                    .thenByDescending { targetIds.contains(it.artistId) }
+                    .thenByDescending { it.sortScore }
+                    .thenBy { it.collection.title.lowercase(Locale.ROOT) }
+            )
             .filter { item ->
                 if (!seenCol.add(item.id)) return@filter false
-                seenNorm.add("${normalizeTitle(item.collection.title)}|${item.artistName.lowercase(Locale.ROOT)}")
+                seenNorm.add("${normalizeTitle(item.collection.title)}|${normalizeTitle(item.artistName)}")
             }
             .take(24)
         _items.value = sorted
         saveDiskCache(sorted)
         sorted
+    }
+
+    private fun fetchEditorialFRReleases(nowMs: Long): List<EditorialHint> {
+        val endpoints = listOf(
+            "https://api.deezer.com/editorial/116/releases?limit=30",
+            "https://api.deezer.com/editorial/0/releases?limit=30"
+        )
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val seen = HashSet<String>()
+        val out = mutableListOf<EditorialHint>()
+        for (url in endpoints) {
+            val body = runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", "Zsound/1.0").build()
+                YouTubeClient.okHttp.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    res.body?.string()
+                }
+            }.getOrNull() ?: continue
+            val rows = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: continue
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val title = row.optString("title").trim()
+                val dateStr = row.optString("release_date").trim()
+                val artist = row.optJSONObject("artist")?.optString("name")?.trim().orEmpty()
+                if (title.isEmpty() || dateStr.isEmpty() || artist.isEmpty()) continue
+                val dateMs = runCatching { fmt.parse(dateStr)?.time }.getOrNull() ?: continue
+                val days = ((nowMs - dateMs) / 86_400_000L).toInt()
+                if (days !in -1..14) continue
+                val key = "${normalizeTitle(title)}|${normalizeTitle(artist)}"
+                if (!seen.add(key)) continue
+                val rawType = row.optString("record_type", "single").lowercase(Locale.ROOT)
+                val label = when (rawType) {
+                    "album" -> "Album"
+                    "ep" -> "EP"
+                    else -> "Single"
+                }
+                val cover = row.optString("cover_xl").ifBlank { row.optString("cover_big") }
+                out.add(EditorialHint(title, artist, dateMs, label, cover))
+            }
+        }
+        return out.sortedByDescending { it.dateMs }
     }
 
     private fun normalizeTitle(raw: String): String {

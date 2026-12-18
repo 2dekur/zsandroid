@@ -18,6 +18,7 @@ import app.zsound.android.model.RepeatMode
 import app.zsound.android.model.Shelf
 import app.zsound.android.model.Track
 import app.zsound.android.model.ZSMix
+import app.zsound.android.player.EQPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,7 +72,11 @@ data class UserPrefs(
     val shuffle: Boolean = false,
     val offlineMode: Boolean = false,
     val downloadQuality: AudioQuality = AudioQuality.ZS,
-    val fridayRadarNotifications: Boolean = false
+    val fridayRadarNotifications: Boolean = false,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EQPreset = EQPreset.FLAT,
+    val eqBands: List<Double> = EQPreset.FLAT.bands,
+    val bassBoostDb: Double = 0.0
 )
 
 class LibraryRepository(private val context: Context) {
@@ -101,6 +106,10 @@ class LibraryRepository(private val context: Context) {
         val OFFLINE_MODE = booleanPreferencesKey("zs.offlineMode")
         val DOWNLOAD_QUALITY = stringPreferencesKey("zs.downloadQuality")
         val FRIDAY_RADAR_NOTIF = booleanPreferencesKey("zs.fridayRadarNotif")
+        val EQ_ENABLED = booleanPreferencesKey("zs.eqEnabled")
+        val EQ_PRESET = stringPreferencesKey("zs.eqPreset")
+        val EQ_BANDS = stringPreferencesKey("zs.eqBands")
+        val BASS_BOOST = doublePreferencesKey("zs.bassBoost")
     }
 
     init {
@@ -119,7 +128,11 @@ class LibraryRepository(private val context: Context) {
                 offlineMode = map[Keys.OFFLINE_MODE] ?: false,
                 downloadQuality = map[Keys.DOWNLOAD_QUALITY]?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
                     ?.takeIf { it != AudioQuality.AUTO } ?: AudioQuality.ZS,
-                fridayRadarNotifications = map[Keys.FRIDAY_RADAR_NOTIF] ?: false
+                fridayRadarNotifications = map[Keys.FRIDAY_RADAR_NOTIF] ?: false,
+                eqEnabled = map[Keys.EQ_ENABLED] ?: false,
+                eqPreset = map[Keys.EQ_PRESET]?.let { runCatching { EQPreset.valueOf(it) }.getOrNull() } ?: EQPreset.FLAT,
+                eqBands = map[Keys.EQ_BANDS]?.split(",")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 6 } ?: EQPreset.FLAT.bands,
+                bassBoostDb = map[Keys.BASS_BOOST] ?: 0.0
             )
         }
     }
@@ -170,6 +183,10 @@ class LibraryRepository(private val context: Context) {
                         p[Keys.OFFLINE_MODE] = next.offlineMode
                         p[Keys.DOWNLOAD_QUALITY] = next.downloadQuality.name
                         p[Keys.FRIDAY_RADAR_NOTIF] = next.fridayRadarNotifications
+                        p[Keys.EQ_ENABLED] = next.eqEnabled
+                        p[Keys.EQ_PRESET] = next.eqPreset.name
+                        p[Keys.EQ_BANDS] = next.eqBands.joinToString(",")
+                        p[Keys.BASS_BOOST] = next.bassBoostDb
                     }
                 }
             }
@@ -348,6 +365,51 @@ class LibraryRepository(private val context: Context) {
                 accentHex = palette[idx % palette.size]
             )
         }
+    }
+
+    fun importPortableBackup(backup: ZsoundPortableBackup): Triple<Int, Int, List<Track>> {
+        var addedLikes = 0
+        var addedPlaylists = 0
+        mutateLibrary { cur ->
+            val likeIds = cur.likes.mapTo(HashSet()) { it.id }
+            val newLikes = backup.likes.filterNot { likeIds.contains(it.id) }
+            addedLikes = newLikes.size
+            val plIds = cur.playlists.mapTo(HashSet()) { it.id }
+            val newPlaylists = backup.playlists.filterNot { plIds.contains(it.id) }
+            addedPlaylists = newPlaylists.size
+            val savedIds = cur.saved.mapTo(HashSet()) { it.id }
+            val newSaved = backup.saved.filterNot { savedIds.contains(it.id) }
+            val recentIds = cur.recents.mapTo(HashSet()) { it.id }
+            val newRecents = backup.recents.filterNot { recentIds.contains(it.id) }
+            cur.copy(
+                likes = newLikes + cur.likes,
+                playlists = newPlaylists + cur.playlists,
+                saved = newSaved + cur.saved,
+                recents = (cur.recents + newRecents).take(120),
+                dislikedTrackIds = (cur.dislikedTrackIds + backup.dislikedTrackIds).distinct(),
+                playLog = (cur.playLog + backup.playLog).takeLast(2000)
+            )
+        }
+        backup.preferences?.let { bp ->
+            updatePrefs { p ->
+                p.copy(
+                    themeMode = BackupManager.parseTheme(backup.theme) ?: p.themeMode,
+                    wifiQuality = BackupManager.parseQuality(bp.wifiQuality) ?: p.wifiQuality,
+                    cellularQuality = BackupManager.parseQuality(bp.cellularQuality) ?: p.cellularQuality,
+                    normalizeVolume = bp.normalizeVolume ?: p.normalizeVolume,
+                    autoplay = bp.autoplay ?: p.autoplay,
+                    crossfadeSeconds = bp.crossfadeSeconds ?: p.crossfadeSeconds,
+                    playbackSpeed = bp.playbackSpeed ?: p.playbackSpeed,
+                    downloadQuality = BackupManager.parseQuality(bp.downloadQuality)?.takeIf { it != AudioQuality.AUTO } ?: p.downloadQuality,
+                    fridayRadarNotifications = bp.fridayRadarNotifications ?: p.fridayRadarNotifications,
+                    eqEnabled = bp.eqEnabled ?: p.eqEnabled,
+                    eqPreset = BackupManager.parseEQPreset(bp.eqPreset) ?: p.eqPreset,
+                    eqBands = bp.eqBands?.takeIf { it.size == 6 } ?: p.eqBands,
+                    bassBoostDb = bp.bassBoostDb ?: p.bassBoostDb
+                )
+            }
+        }
+        return Triple(addedLikes, addedPlaylists, backup.downloadedTrackManifest)
     }
 
     fun saveSession(session: SavedSession) {

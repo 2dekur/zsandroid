@@ -30,6 +30,7 @@ import app.zsound.android.data.OfflineRepository
 import app.zsound.android.data.RecommendationEngine
 import app.zsound.android.data.SavedSession
 import app.zsound.android.data.YouTubeClient
+import app.zsound.android.data.ZsoundAudioExtractor
 import app.zsound.android.model.AudioQuality
 import app.zsound.android.model.AudioVersionFilter
 import app.zsound.android.model.PlaySource
@@ -119,6 +120,7 @@ class PlayerController(
 
     private var activePlayer: ExoPlayer = buildPlayer()
     private var standbyPlayer: ExoPlayer = buildPlayer()
+    private val zsoundEq = ZsoundEqualizer()
     var onSessionPlayerChanged: ((Player) -> Unit)? = null
 
     private val streamCache = mutableMapOf<String, ResolvedStream>()
@@ -164,11 +166,19 @@ class PlayerController(
             _state.update { it.copy(isPlaying = playing) }
         }
 
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (audioSessionId > 0) {
+                zsoundEq.attachToSession(audioSessionId)
+                syncEqualizer()
+            }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             val cur = _state.value.current
             if (cur != null && retriedFallbackForTrackId != cur.id) {
                 retriedFallbackForTrackId = cur.id
                 streamCache.remove(cur.id)
+                ZsoundAudioExtractor.evict(cur.id)
                 val resumeMs = runCatching { activePlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
                 loadJob?.cancel()
                 loadJob = scope.launch {
@@ -185,8 +195,22 @@ class PlayerController(
         activePlayer.addListener(activeListener)
         val p = library.prefs.value
         _state.update { it.copy(shuffle = p.shuffle, repeatMode = p.repeatMode) }
+        syncEqualizer()
+        scope.launch {
+            library.prefs.collect { prefs ->
+                zsoundEq.apply(prefs.eqEnabled, prefs.eqBands, prefs.bassBoostDb)
+            }
+        }
         restoreSession()
         startTicker()
+    }
+
+    fun syncEqualizer() {
+        val prefs = library.prefs.value
+        if (activePlayer.audioSessionId > 0) {
+            zsoundEq.attachToSession(activePlayer.audioSessionId)
+        }
+        zsoundEq.apply(prefs.eqEnabled, prefs.eqBands, prefs.bassBoostDb)
     }
 
     fun currentSessionPlayer(): Player = activePlayer
@@ -429,6 +453,7 @@ class PlayerController(
                     )
                 }
                 applyVolume(null)
+                syncEqualizer()
                 return
             }
 
@@ -471,6 +496,7 @@ class PlayerController(
                 )
             }
             applyVolume(resolved.loudnessDb)
+            syncEqualizer()
         }.onFailure { err ->
             if (_state.value.current?.id == track.id) {
                 _state.update { it.copy(isLoading = false, isBuffering = false, isPlaying = false) }
@@ -787,6 +813,7 @@ class PlayerController(
         standbyPlayer = outgoingPlayer
         activePlayer.addListener(activeListener)
         onSessionPlayerChanged?.invoke(activePlayer)
+        syncEqualizer()
 
         outgoingLoudnessDb = activeLoudnessDb
         activeLoudnessDb = standbyLoudnessDb
@@ -862,6 +889,7 @@ class PlayerController(
         standbyPlayer = oldActive
         activePlayer.addListener(activeListener)
         onSessionPlayerChanged?.invoke(activePlayer)
+        syncEqualizer()
 
         activeLoudnessDb = standbyLoudnessDb
         activeAuthoritativeDuration = standbyAuthoritativeDuration
@@ -929,23 +957,20 @@ class PlayerController(
     private suspend fun resolveCached(track: Track): ResolvedStream {
         val now = System.currentTimeMillis()
         streamCache[track.id]?.takeIf { it.expiresAtMs > now }?.let { return it }
-        var targetId = track.id
-        if (AudioVersionFilter.isExplicitClip(track)) {
-            YouTubeClient.findStudioVersion(track)?.let { upgraded -> targetId = upgraded.id }
-        }
-        val res = resolveCached(targetId)
-        if (targetId != track.id) {
-            streamCache[track.id] = res
+        val (res, upgraded) = ZsoundAudioExtractor.resolve(track)
+        if (upgraded) {
             upgradedStudioIds.add(track.id)
         }
+        if (streamCache.size > 160) streamCache.clear()
+        streamCache[track.id] = res
         return res
     }
 
     private suspend fun resolveCached(videoId: String): ResolvedStream {
         val now = System.currentTimeMillis()
         streamCache[videoId]?.takeIf { it.expiresAtMs > now }?.let { return it }
-        val res = YouTubeClient.resolveAudio(videoId)
-        if (streamCache.size > 120) streamCache.clear()
+        val res = ZsoundAudioExtractor.resolve(videoId)
+        if (streamCache.size > 160) streamCache.clear()
         streamCache[videoId] = res
         return res
     }

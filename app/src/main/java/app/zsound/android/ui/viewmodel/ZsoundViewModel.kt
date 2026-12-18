@@ -12,10 +12,12 @@ import androidx.lifecycle.viewModelScope
 import app.zsound.android.BuildConfig
 import app.zsound.android.ZsoundApplication
 import app.zsound.android.data.AppUpdater
+import app.zsound.android.data.BackupManager
 import app.zsound.android.data.FridayRadarScheduler
 import app.zsound.android.data.LibraryPayload
 import app.zsound.android.data.LyricsClient
 import app.zsound.android.data.OfflineRepository
+import app.zsound.android.player.EQPreset
 import app.zsound.android.data.PlaylistExporter
 import app.zsound.android.data.PlaylistImportProgress
 import app.zsound.android.data.PlaylistImportReport
@@ -226,6 +228,9 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     private val _importState = MutableStateFlow(PlaylistImportUiState())
     val importState: StateFlow<PlaylistImportUiState> = _importState.asStateFlow()
 
+    private val _pendingRedownloadTracks = MutableStateFlow<List<Track>>(emptyList())
+    val pendingRedownloadTracks: StateFlow<List<Track>> = _pendingRedownloadTracks.asStateFlow()
+
     private var suggestionJob: kotlinx.coroutines.Job? = null
     private var instantSearchJob: kotlinx.coroutines.Job? = null
     private var radarJob: kotlinx.coroutines.Job? = null
@@ -234,6 +239,15 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     private var lastLoadedRecsArtistKey: String? = null
 
     init {
+        val manifest = offline.loadSavedManifestTracks()
+        val existingOfflineIds = offline.entries.value.mapTo(HashSet()) { it.track.id }
+        val missingOffline = manifest.filterNot { existingOfflineIds.contains(it.id) }
+        if (missingOffline.isNotEmpty()) {
+            _pendingRedownloadTracks.value = missingOffline
+        }
+        if (BackupManager.detectAutoBackupRestore(app, repo.library.value, manifest)) {
+            player.showToast("Données restaurées")
+        }
         viewModelScope.launch { loadHome(forceRefresh = false) }
         viewModelScope.launch { loadMoodsIfNeeded() }
         viewModelScope.launch { checkForUpdates() }
@@ -958,6 +972,97 @@ class ZsoundViewModel(application: Application) : AndroidViewModel(application) 
     fun openDownloads() {
         _selectedTab.value = RootTab.LIBRARY
         _tabStacks.update { it + (RootTab.LIBRARY to listOf(NavDestination.DownloadsDetail)) }
+    }
+
+    fun setEqEnabled(on: Boolean) {
+        repo.updatePrefs { it.copy(eqEnabled = on) }
+        player.syncEqualizer()
+    }
+
+    fun setEqPreset(preset: EQPreset) {
+        repo.updatePrefs {
+            it.copy(
+                eqPreset = preset,
+                eqBands = if (preset == EQPreset.CUSTOM) it.eqBands else preset.bands,
+                eqEnabled = if (preset != EQPreset.FLAT) true else it.eqEnabled
+            )
+        }
+        player.syncEqualizer()
+    }
+
+    fun setEqBand(index: Int, gainDb: Double) {
+        val cur = repo.prefs.value.eqBands.toMutableList()
+        if (index !in cur.indices) return
+        cur[index] = gainDb.coerceIn(-12.0, 12.0)
+        repo.updatePrefs { it.copy(eqBands = cur, eqPreset = EQPreset.CUSTOM, eqEnabled = true) }
+        player.syncEqualizer()
+    }
+
+    fun setBassBoost(db: Double) {
+        val clamped = db.coerceIn(0.0, 6.0)
+        repo.updatePrefs { it.copy(bassBoostDb = clamped, eqEnabled = if (clamped > 0.05) true else it.eqEnabled) }
+        player.syncEqualizer()
+    }
+
+    fun resetEq() {
+        repo.updatePrefs { it.copy(eqPreset = EQPreset.FLAT, eqBands = EQPreset.FLAT.bands, bassBoostDb = 0.0) }
+        player.syncEqualizer()
+    }
+
+    fun redownloadPendingOffline() {
+        val pending = _pendingRedownloadTracks.value
+        if (pending.isEmpty()) return
+        _pendingRedownloadTracks.value = emptyList()
+        offline.downloadBatch(pending, repo.prefs.value.downloadQuality) { msg ->
+            player.showToast(msg)
+        }
+    }
+
+    fun exportBackupAndShare(context: Context) {
+        viewModelScope.launch {
+            runCatching {
+                val backup = BackupManager.buildPortableBackup(
+                    library = repo.library.value,
+                    prefs = repo.prefs.value,
+                    downloadedTracks = offline.entries.value.map { it.track }
+                )
+                val file = BackupManager.exportToFile(context, backup)
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Exporter sauvegarde Zsound (.zsound)"))
+            }.onFailure {
+                player.showToast("Erreur export sauvegarde")
+            }
+        }
+    }
+
+    fun importBackupFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("Fichier illisible")
+                val backup = BackupManager.decodeBackup(raw) ?: error("Format .zsound invalide")
+                val (addedLikes, addedPlaylists, manifest) = repo.importPortableBackup(backup)
+                val existingIds = offline.entries.value.mapTo(HashSet()) { it.track.id }
+                val missing = manifest.filterNot { existingIds.contains(it.id) }
+                if (missing.isNotEmpty()) {
+                    _pendingRedownloadTracks.value = missing
+                }
+                player.syncEqualizer()
+                val extra = if (missing.isNotEmpty()) " · ${missing.size} à retélécharger" else ""
+                player.showToast("Données restaurées (+$addedLikes likes, +$addedPlaylists playlists$extra)")
+            }.onFailure { err ->
+                player.showToast(err.message ?: "Sauvegarde invalide")
+            }
+        }
     }
 
     fun checkForUpdates() {

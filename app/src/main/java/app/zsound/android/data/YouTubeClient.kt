@@ -83,6 +83,7 @@ object YouTubeClient {
         artistMemCache.clear()
         studioUpgradeCache.clear()
         newReleasesCache = null
+        ZsoundAudioExtractor.clearCache()
     }
 
     private fun artistDiskFile(id: String): File? {
@@ -119,6 +120,7 @@ object YouTubeClient {
             val obj = JSONObject(text)
             obj.optJSONObject("responseContext")?.optString("visitorData")?.takeIf { it.isNotEmpty() }?.let {
                 cachedVisitor = it
+                ZsoundAudioExtractor.updateVisitorData(it)
             }
             obj
         }
@@ -216,28 +218,42 @@ object YouTubeClient {
         return out
     }
 
-    suspend fun newReleases(): List<CollectionItem> {
+    suspend fun newReleases(): List<CollectionItem> = coroutineScope {
         val now = System.currentTimeMillis()
-        newReleasesCache?.takeIf { it.expiresAtMs > now }?.let { return it.value }
-        val json = runCatching {
-            postMusic("browse", JSONObject().apply {
-                put("context", webContext())
-                put("browseId", "FEmusic_new_releases")
-            })
-        }.getOrNull() ?: return emptyList()
-        val sections = browseSections(json)
+        newReleasesCache?.takeIf { it.expiresAtMs > now }?.let { return@coroutineScope it.value }
+        val mainDef = async {
+            runCatching {
+                postMusic("browse", JSONObject().apply {
+                    put("context", webContext())
+                    put("browseId", "FEmusic_new_releases")
+                })
+            }.getOrNull()
+        }
+        val albumsDef = async {
+            runCatching {
+                postMusic("browse", JSONObject().apply {
+                    put("context", webContext())
+                    put("browseId", "FEmusic_new_releases_albums")
+                })
+            }.getOrNull()
+        }
+        val responses = listOfNotNull(mainDef.await(), albumsDef.await())
+        if (responses.isEmpty()) return@coroutineScope emptyList()
         val out = mutableListOf<CollectionItem>()
-        for (i in 0 until sections.length()) {
-            val sec = sections.optJSONObject(i) ?: continue
-            parseShelf(sec.optJSONObject("musicCarouselShelfRenderer"))?.let { out.addAll(it.collections) }
-            val grid = sec.optJSONObject("gridRenderer")?.optJSONArray("items")
-            if (grid != null) {
-                for (j in 0 until grid.length()) {
-                    val r = grid.optJSONObject(j)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
-                    val bid = browseId(r)
-                    val kind = kindOf(bid)
-                    if (bid != null && kind != null) {
-                        out.add(CollectionItem(bid, kind, runsText(r.optJSONObject("title")), runsText(r.optJSONObject("subtitle")), thumbs(r)))
+        for (json in responses) {
+            val sections = browseSections(json)
+            for (i in 0 until sections.length()) {
+                val sec = sections.optJSONObject(i) ?: continue
+                parseShelf(sec.optJSONObject("musicCarouselShelfRenderer"))?.let { out.addAll(it.collections) }
+                val grid = sec.optJSONObject("gridRenderer")?.optJSONArray("items")
+                if (grid != null) {
+                    for (j in 0 until grid.length()) {
+                        val r = grid.optJSONObject(j)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                        val bid = browseId(r)
+                        val kind = kindOf(bid)
+                        if (bid != null && kind != null) {
+                            out.add(CollectionItem(bid, kind, runsText(r.optJSONObject("title")), runsText(r.optJSONObject("subtitle")), thumbs(r)))
+                        }
                     }
                 }
             }
@@ -246,7 +262,7 @@ object YouTubeClient {
         if (unique.isNotEmpty()) {
             newReleasesCache = CachedEntry(unique, now + 15 * 60_000L)
         }
-        return unique
+        unique
     }
 
     suspend fun suggestions(query: String): List<String> {
@@ -720,7 +736,7 @@ object YouTubeClient {
         val thumb = thumbs(head).ifEmpty { item.thumbnail }
         val isAlbum = item.id.startsWith("MPRE") || item.id.startsWith("OLAK")
 
-        val tracks = trackNodes.mapNotNull { node ->
+        val rawTracks = trackNodes.mapNotNull { node ->
             parseListItem(
                 r = node.optJSONObject("musicResponsiveListItemRenderer"),
                 fallbackArtist = strapArtist.ifEmpty { null },
@@ -730,6 +746,7 @@ object YouTubeClient {
                 fallbackThumb = thumb.ifEmpty { null }
             )
         }
+        val tracks = AudioVersionFilter.deduplicateTracks(rawTracks, preserveOrder = true)
         return CollectionPage(item.id, item.kind, title, strapArtist, strapArtistId, subtitle, thumb, tracks)
     }
 
@@ -808,7 +825,7 @@ object YouTubeClient {
                 if (keepSeed || tr.id != videoId) out.add(tr)
             }
         }
-        return out
+        return AudioVersionFilter.deduplicateTracks(out, preserveOrder = true)
     }
 
     suspend fun buildMix(
@@ -824,166 +841,24 @@ object YouTubeClient {
         val pool = seeds.map { s ->
             async { runCatching { radio(s.id) }.getOrDefault(emptyList()) }
         }.awaitAll().flatten()
-        RecommendationEngine.buildSmartMix(
-            candidates = pool,
-            seed = seed,
-            state = state,
-            likedTracks = likedTracks,
-            playLog = playLog,
-            dislikedIds = dislikedIds,
-            limit = limit
+        AudioVersionFilter.deduplicateTracks(
+            RecommendationEngine.buildSmartMix(
+                candidates = pool,
+                seed = seed,
+                state = state,
+                likedTracks = likedTracks,
+                playLog = playLog,
+                dislikedIds = dislikedIds,
+                limit = limit
+            ),
+            preserveOrder = true
         )
     }
 
-    suspend fun resolveAudio(videoId: String): ResolvedStream {
-        var primary: ResolvedStream? = null
+    suspend fun resolveAudio(videoId: String): ResolvedStream = ZsoundAudioExtractor.resolve(videoId)
 
-        val vrUa = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-        postPlayer(
-            clientName = "ANDROID_VR",
-            clientId = "28",
-            clientVersion = "1.65.10",
-            userAgent = vrUa,
-            deviceExtra = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L", "androidSdkVersion" to 32),
-            videoId = videoId
-        )?.let { parseStream(it, vrUa) }?.let { stream ->
-            if (stream.formats.any { it.isLossless || it.kbps >= 192 }) return stream
-            primary = stream
-        }
-
-        postPlayer(
-            clientName = "IOS_PRODUCER",
-            clientId = "92",
-            clientVersion = "0.147.945",
-            userAgent = PRODUCER_USER_AGENT,
-            deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
-            videoId = videoId
-        )?.let { parseStream(it, PRODUCER_USER_AGENT) }?.let { stream ->
-            val merged = mergeResolvedStreams(primary, stream)
-            if (merged.formats.any { it.isLossless || it.kbps >= 192 } || primary == null) return merged
-            primary = merged
-        }
-
-        val iosUa = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-        postPlayer(
-            clientName = "IOS",
-            clientId = "5",
-            clientVersion = "20.10.4",
-            userAgent = iosUa,
-            deviceExtra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iOS", "osVersion" to "18.3.2"),
-            videoId = videoId
-        )?.let { parseStream(it, iosUa) }?.let { stream ->
-            return mergeResolvedStreams(primary, stream)
-        }
-
-        primary?.let { return it }
-        throw IllegalStateException("Flux audio temporairement indisponible")
-    }
-
-    private fun mergeResolvedStreams(base: ResolvedStream?, extra: ResolvedStream): ResolvedStream {
-        if (base == null) return extra
-        val byItag = LinkedHashMap<Int, AudioFormat>()
-        for (f in base.formats + extra.formats) {
-            val cur = byItag[f.itag]
-            if (cur == null || (f.isLossless && !cur.isLossless) || f.kbps > cur.kbps ||
-                (f.kbps == cur.kbps && f.sampleRate > cur.sampleRate)
-            ) {
-                byItag[f.itag] = f
-            }
-        }
-        val sorted = byItag.values.sortedWith(
-            compareByDescending<AudioFormat> { it.isLossless }
-                .thenByDescending { it.kbps }
-                .thenByDescending { it.sampleRate }
-        )
-        return ResolvedStream(
-            formats = sorted,
-            loudnessDb = base.loudnessDb ?: extra.loudnessDb,
-            expiresAtMs = minOf(base.expiresAtMs, extra.expiresAtMs),
-            durationSeconds = base.durationSeconds ?: extra.durationSeconds
-        )
-    }
-
-    private fun parseStream(json: JSONObject, ua: String): ResolvedStream? {
-        val status = json.optJSONObject("playabilityStatus")?.optString("status")
-        if (status != "OK") return null
-        val streaming = json.optJSONObject("streamingData") ?: return null
-        val adaptive = streaming.optJSONArray("adaptiveFormats") ?: JSONArray()
-        val formats = mutableListOf<AudioFormat>()
-        for (i in 0 until adaptive.length()) {
-            val raw = adaptive.optJSONObject(i) ?: continue
-            val url = raw.optString("url")
-            val mime = raw.optString("mimeType")
-            val lowMime = mime.lowercase(Locale.ROOT)
-            val isFlac = lowMime.startsWith("audio/flac") || lowMime.startsWith("audio/x-flac") || lowMime.contains("codecs=\"flac")
-            val isAlac = lowMime.contains("alac")
-            val isMp4 = lowMime.startsWith("audio/mp4")
-            val isWebm = lowMime.startsWith("audio/webm")
-            if (url.isEmpty() || (!isMp4 && !isWebm && !isFlac && !isAlac)) continue
-            val itag = raw.optInt("itag")
-            val codecLabel = when {
-                isFlac -> "FLAC"
-                isAlac -> "ALAC"
-                isWebm || itag in setOf(249, 250, 251, 774) -> "Opus"
-                else -> "AAC"
-            }
-            val br = raw.optInt("averageBitrate").takeIf { it > 0 } ?: raw.optInt("bitrate")
-            val kbps = (br / 1000.0).toInt().takeIf { it > 0 }
-                ?: when (itag) {
-                    139, 249 -> 48
-                    141, 774 -> 256
-                    251 -> 160
-                    else -> 128
-                }
-            val sr = raw.optString("audioSampleRate").toIntOrNull()
-                ?: raw.optInt("audioSampleRate", if (codecLabel == "Opus") 48000 else 44100)
-            val len = raw.optString("contentLength").toLongOrNull() ?: raw.optLong("contentLength", 0L)
-            val durMs = raw.optString("approxDurationMs").toDoubleOrNull() ?: raw.optDouble("approxDurationMs", 0.0)
-            val durSecs = if (durMs > 1000.0) durMs / 1000.0 else null
-            val depth = if (isFlac || isAlac) (if (sr > 48000) 24 else 16) else null
-            formats.add(AudioFormat(itag, url, codecLabel, kbps, sr, len, false, ua, durSecs, depth))
-        }
-        val videoDetailsLen = json.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toDoubleOrNull()
-        val fmtDur = formats.firstNotNullOfOrNull { it.durationSeconds?.takeIf { d -> d > 1.0 } }
-        val streamDuration = fmtDur ?: videoDetailsLen?.takeIf { it > 0.0 }
-        if (formats.isEmpty()) {
-            val hls = streaming.optString("hlsManifestUrl")
-            if (hls.isNotEmpty()) {
-                formats.add(AudioFormat(0, hls, "AAC HLS", 128, 44100, 0L, true, ua, streamDuration))
-            }
-        }
-        if (formats.isEmpty()) return null
-        val loudness = json.optJSONObject("playerConfig")?.optJSONObject("audioConfig")?.optDouble("loudnessDb")?.takeIf { !it.isNaN() }
-        val expMs = formats.firstNotNullOfOrNull { f ->
-            Regex("[?&]expire=(\\d+)").find(f.url)?.groupValues?.getOrNull(1)?.toLongOrNull()?.times(1000L)
-        } ?: (System.currentTimeMillis() + 4 * 3600_000L)
-        return ResolvedStream(formats, loudness, expMs - 600_000L, streamDuration)
-    }
-
-    fun pickFormat(resolved: ResolvedStream, quality: AudioQuality, isCellular: Boolean): Pair<AudioFormat, AudioQuality>? {
-        val formats = resolved.formats
-        if (formats.isEmpty()) return null
-        val effective = when (quality) {
-            AudioQuality.AUTO -> if (isCellular) AudioQuality.NORMAL else AudioQuality.ZS
-            else -> quality
-        }
-        val picked = when (effective) {
-            AudioQuality.LOW -> formats.firstOrNull { it.itag == 249 }
-                ?: formats.firstOrNull { it.itag == 139 }
-                ?: formats.minByOrNull { it.kbps }
-            AudioQuality.NORMAL -> formats.firstOrNull { it.itag == 140 }
-                ?: formats.firstOrNull { it.itag == 251 }
-                ?: formats.maxByOrNull { it.kbps }
-            AudioQuality.ZS, AudioQuality.AUTO -> formats
-                .filter { it.isLossless }
-                .maxWithOrNull(compareBy<AudioFormat> { it.sampleRate }.thenBy { it.bitDepth ?: 16 }.thenBy { it.kbps })
-                ?: formats.filter { it.itag == 774 || it.itag == 141 || it.kbps >= 256 }
-                    .maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
-                ?: formats.firstOrNull { it.itag == 251 }
-                ?: formats.maxWithOrNull(compareBy<AudioFormat> { it.kbps }.thenBy { it.sampleRate })
-        } ?: formats.first()
-        return picked to effective
-    }
+    fun pickFormat(resolved: ResolvedStream, quality: AudioQuality, isCellular: Boolean): Pair<AudioFormat, AudioQuality>? =
+        ZsoundAudioExtractor.pickFormat(resolved, quality, isCellular)
 
     private fun browseSections(json: JSONObject): JSONArray {
         val contents = json.optJSONObject("contents") ?: return JSONArray()
@@ -1032,10 +907,11 @@ object YouTubeClient {
                 }
             }
         }
-        return if (tracks.isEmpty() && cols.isEmpty()) null else Shelf(
+        val cleanTracks = AudioVersionFilter.deduplicateTracks(tracks, preserveOrder = true)
+        return if (cleanTracks.isEmpty() && cols.isEmpty()) null else Shelf(
             id = title,
             title = title,
-            tracks = tracks.distinctBy { it.id },
+            tracks = cleanTracks,
             collections = cols.distinctBy { it.id }
         )
     }

@@ -42,10 +42,23 @@ class OfflineRepository(private val context: Context) {
 
     private val offlineDir = File(context.filesDir, "offline").apply { mkdirs() }
     private val indexFile = File(offlineDir, "offline_library.json")
+    private val manifestFile = File(context.filesDir, "offline_manifest.json")
     private val downloadJobs = ConcurrentHashMap<String, Job>()
 
     private val _entries = MutableStateFlow(loadIndexSync())
     val entries: StateFlow<List<OfflineTrackEntry>> = _entries.asStateFlow()
+
+    fun loadSavedManifestTracks(): List<Track> {
+        if (!manifestFile.exists() || manifestFile.length() <= 2) return emptyList()
+        return runCatching { json.decodeFromString<List<Track>>(manifestFile.readText()) }.getOrDefault(emptyList())
+    }
+
+    private fun saveManifestTracks(list: List<OfflineTrackEntry>) {
+        runCatching {
+            val tracks = list.map { it.track }
+            manifestFile.writeText(json.encodeToString(tracks))
+        }
+    }
 
     private val _activeProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val activeProgress: StateFlow<Map<String, Float>> = _activeProgress.asStateFlow()
@@ -172,7 +185,10 @@ class OfflineRepository(private val context: Context) {
         val next = cur.filterNot { it.track.id == trackId }
         _entries.value = next
         _totalBytes.value = next.sumOf { it.totalBytes }
-        scope.launch { persistIndex(next) }
+        scope.launch {
+            persistIndex(next)
+            saveManifestTracks(next)
+        }
     }
 
     fun deleteAll() {
@@ -184,7 +200,10 @@ class OfflineRepository(private val context: Context) {
         }
         _entries.value = emptyList()
         _totalBytes.value = 0L
-        scope.launch { persistIndex(emptyList()) }
+        scope.launch {
+            persistIndex(emptyList())
+            saveManifestTracks(emptyList())
+        }
     }
 
     private suspend fun performDownload(
@@ -356,6 +375,7 @@ class OfflineRepository(private val context: Context) {
             if (indexFile.exists()) indexFile.delete()
             tmp.renameTo(indexFile)
         }
+        saveManifestTracks(list)
     }
 
     private fun removeFiles(entry: OfflineTrackEntry) {

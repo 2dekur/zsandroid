@@ -54,6 +54,7 @@ import app.zsound.android.ui.components.OfflineUiSnapshot
 import app.zsound.android.ui.components.TrackRow
 import app.zsound.android.ui.theme.CategoryTileIcon
 import app.zsound.android.ui.theme.ZSPalette
+import app.zsound.android.ui.theme.darkLiquidGlass
 import app.zsound.android.ui.viewmodel.LibraryFilter
 import coil.compose.AsyncImage
 
@@ -144,13 +145,13 @@ fun LibraryScreen(
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Color.White,
                         selectedLabelColor = Color.Black,
-                        containerColor = Color(0xFF141418),
+                        containerColor = Color(0xFF141418).copy(alpha = 0.86f),
                         labelColor = palette.textMuted
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
-                        borderColor = Color.White.copy(alpha = 0.07f),
+                        borderColor = Color.White.copy(alpha = 0.12f),
                         selectedBorderColor = Color.Transparent
                     ),
                     shape = CircleShape

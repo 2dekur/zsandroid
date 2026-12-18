@@ -196,14 +196,23 @@ object AudioVersionFilter {
     private val clipPatterns = listOf(
         "clip officiel", "official music video", "official video", "vidéo officielle", "video officiel",
         "videoclip", "music video", "(clip)", "[clip]", "| clip", " - clip", "(mv)", "[mv]", " m/v",
-        "lyric video", "lyrics video", "visualizer", "colors show", "live at", "en concert",
+        "lyric video", "lyrics video", "visualizer", "visualiser", "colors show", "live at", "en concert",
         "live session", "concert complet"
     )
 
     private val stripRegex = Regex(
-        "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?\\s+video|visualizer)(?:\\s*(?:\\)|\\]))?",
+        "(?:\\(|\\[|\\||-)\\s*(?:clip(?:\\s+officiel)?|official\\s+(?:music\\s+)?video|official\\s+audio|audio\\s+officiel|vid[eé]o\\s+officielle?|videoclip|music\\s+video|m/?v|lyric(?:s)?(?:\\s+video)?|paroles|visualizer|visualiser)(?:\\s*(?:\\)|\\]))?",
         RegexOption.IGNORE_CASE
     )
+
+    fun isOfficialSquareThumb(url: String): Boolean {
+        val low = url.lowercase(Locale.ROOT)
+        return low.contains("lh3.googleusercontent.com") ||
+            low.contains("yt3.googleusercontent.com") ||
+            low.contains("yt3.ggpht.com")
+    }
+
+    fun isVideoThumb(url: String): Boolean = url.lowercase(Locale.ROOT).contains("i.ytimg.com")
 
     fun queryWantsVideo(query: String?): Boolean {
         val q = query?.lowercase(Locale.ROOT)?.trim() ?: return false
@@ -222,7 +231,7 @@ object AudioVersionFilter {
         for (pat in clipPatterns) {
             if (low.contains(foldAscii(pat))) return true
         }
-        if (!hasAudioTag && (low.endsWith(" clip") || low.endsWith(" (video)") || low.endsWith(" [video]"))) {
+        if (!hasAudioTag && (low.endsWith(" clip") || low.endsWith(" (video)") || low.endsWith(" [video]") || low.endsWith(" (visualizer)"))) {
             return true
         }
         return false
@@ -240,16 +249,22 @@ object AudioVersionFilter {
         return "$cleanT|$cleanA"
     }
 
-    fun isExplicitClip(track: Track): Boolean = track.isMusicVideo || isClipTitle(track.title)
+    fun isExplicitClip(track: Track): Boolean =
+        track.isMusicVideo || isClipTitle(track.title) ||
+            (isVideoThumb(track.thumbnail) && !isOfficialSquareThumb(track.thumbnail) && track.album.isEmpty())
+
+    private fun cleanedTrack(track: Track): Track {
+        val cleaned = cleanTitle(track.title)
+        return if (cleaned.isNotEmpty() && cleaned != track.title) track.copy(title = cleaned) else track
+    }
 
     fun studioScore(track: Track, query: String? = null): Int {
-        var score = if (isExplicitClip(track)) -180 else 120
-        if (!track.albumId.isNullOrEmpty() || track.album.isNotEmpty()) score += 35
-        val thumbLow = track.thumbnail.lowercase(Locale.ROOT)
-        if (thumbLow.contains("lh3.googleusercontent.com") || thumbLow.contains("yt3.googleusercontent.com") || thumbLow.contains("yt3.ggpht.com")) {
-            score += 25
-        } else if (thumbLow.contains("i.ytimg.com")) {
-            score -= 20
+        var score = if (isExplicitClip(track)) -220 else 140
+        if (!track.albumId.isNullOrEmpty() || track.album.isNotEmpty()) score += 40
+        if (isOfficialSquareThumb(track.thumbnail)) {
+            score += 35
+        } else if (isVideoThumb(track.thumbnail)) {
+            score -= 40
         }
         if (!query.isNullOrBlank()) {
             val qNorm = foldAscii(query).trim()
@@ -278,37 +293,54 @@ object AudioVersionFilter {
         return joined
     }
 
-    fun filterAndRankStudio(tracks: List<Track>, query: String? = null): List<Track> {
-        val seenIds = HashSet<String>()
+    /**
+     * Strict deduplication by `(cleanTitle, primaryArtist, duration ± 3s)` keeping only official studio audio & HD square cover.
+     */
+    fun deduplicateTracks(tracks: List<Track>, query: String? = null, preserveOrder: Boolean = false): List<Track> {
         data class Entry(val track: Track, val score: Int, val order: Int)
-        val bestByKey = LinkedHashMap<String, Entry>()
+        val seenIds = HashSet<String>()
+        val buckets = LinkedHashMap<String, MutableList<Entry>>()
 
         tracks.forEachIndexed { idx, tr ->
             if (!seenIds.add(tr.id)) return@forEachIndexed
             val baseKey = normalizedBaseKey(tr.title, tr.artist)
             val score = studioScore(tr, query)
-            val existing = bestByKey[baseKey]
-            if (existing == null) {
-                bestByKey[baseKey] = Entry(tr, score, idx)
-            } else if (score > existing.score) {
-                bestByKey[baseKey] = Entry(tr, score, existing.order)
+            val clean = cleanedTrack(tr)
+            val list = buckets.getOrPut(baseKey) { mutableListOf() }
+            val matchIdx = list.indexOfFirst { existing ->
+                existing.track.seconds == 0 || clean.seconds == 0 || abs(existing.track.seconds - clean.seconds) <= 3
+            }
+            if (matchIdx >= 0) {
+                if (score > list[matchIdx].score) {
+                    list[matchIdx] = Entry(clean, score, list[matchIdx].order)
+                }
+            } else {
+                list.add(Entry(clean, score, idx))
             }
         }
 
-        val deduped = bestByKey.values.sortedWith { a, b ->
-            val aClip = isExplicitClip(a.track)
-            val bClip = isExplicitClip(b.track)
-            when {
-                aClip != bClip -> if (!aClip) -1 else 1
-                kotlin.math.abs(a.score - b.score) >= 20 -> b.score.compareTo(a.score)
-                else -> a.order.compareTo(b.order)
+        val entries = buckets.values.flatten().sortedWith { a, b ->
+            if (preserveOrder) {
+                a.order.compareTo(b.order)
+            } else {
+                val aClip = isExplicitClip(a.track)
+                val bClip = isExplicitClip(b.track)
+                when {
+                    aClip != bClip -> if (!aClip) -1 else 1
+                    abs(a.score - b.score) >= 20 -> b.score.compareTo(a.score)
+                    else -> a.order.compareTo(b.order)
+                }
             }
-        }.map { it.track }
+        }
 
+        val deduped = entries.map { it.track }
         if (queryWantsVideo(query)) return deduped
         val cleanStudio = deduped.filter { !isExplicitClip(it) }
-        return if (cleanStudio.size >= 2) cleanStudio else deduped
+        return if (cleanStudio.isNotEmpty()) cleanStudio else deduped
     }
+
+    fun filterAndRankStudio(tracks: List<Track>, query: String? = null): List<Track> =
+        deduplicateTracks(tracks, query = query, preserveOrder = false)
 }
 
 @Immutable
@@ -621,6 +653,21 @@ object DiscographyHelper {
         )
     }
 
+    /** Returns local `YYYY-MM-DD` for the most recent Friday `<= timeMs` (used to invalidate Friday Release Radar). */
+    fun fridayWeekKey(timeMs: Long): String {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = timeMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val weekday = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun ... 6=Fri ... 7=Sat
+        val daysSinceFriday = (weekday + 1) % 7
+        cal.add(Calendar.DAY_OF_YEAR, -daysSinceFriday)
+        return localDayKey(cal.timeInMillis)
+    }
+
     fun isReleasedToday(dateMs: Long?, subtitle: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (dateMs != null) {
             return localDayKey(dateMs) == localDayKey(nowMs)
@@ -813,7 +860,7 @@ enum class AudioQuality(val title: String, val shortLabel: String, val spec: Str
     AUTO("Automatique", "Auto", "~22–70 Mo/h · S'adapte au réseau (Wi-Fi / 4G-5G)"),
     LOW("Économie", "Éco", "~22 Mo/h · Opus/AAC ~48 kbps (données réduites)"),
     NORMAL("Normale", "Normale", "~58 Mo/h · AAC 128 kbps (équilibré)"),
-    ZS("ZS Quality", "ZS Quality", "~65–350 Mo/h · Lossless ou débit max natif · Signal direct pur")
+    ZS("ZS Quality", "ZS Quality", "~65–350 Mo/h · Meilleur flux natif (bestaudio, sans ré-encodage)")
 }
 
 data class AudioFormat(

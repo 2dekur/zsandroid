@@ -37,7 +37,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.0.7.4"
+            VER="0.0.7.5"
           fi
           CODE="${GITHUB_RUN_NUMBER:-1}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -75,9 +75,11 @@ jobs:
           body: |
             ## Zsound Android v${{ steps.ver.outputs.version }}
 
-            - Refonte OLED noir pur (`#000000`) : tuiles de catégories sobres (`#121215`), icône Téléchargements épurée sans rond blanc opaque, pilules de filtres sobres et contraste uniforme
-            - ZS Quality Lossless : priorité aux flux natifs les plus élevés (`FLAC`/`ALAC` ou `Opus`/`AAC` débit max sans bridage à `130 kbps`), zéro normalisation/fondu forcé et badge honnête codec / débit / kHz
-            - Sortie audio dynamique façon Spotify en bas du lecteur : icône et nom exact de l'appareil connecté (Bluetooth, casque, enceinte, DAC USB, téléphone) avec accès rapide
-            - Correctifs métadonnées & fluidité : comparaison stricte `YYYY-MM-DD` pour `SORTI AUJOURD'HUI`, avatars distincts pour les feats, déduplication des collaborations (`PLK & Hamza`) et en-tête artiste toujours exact
+            - Finition verre sombre Liquid Glass OLED (`#141418`, reflet spéculaire fin et bordure `1dp`) sur les tuiles de la Bibliothèque, les cartes Conçu pour toi, les pilules de filtre et la sortie audio du lecteur
+            - Sorties du vendredi (18/12/2026) : rafraîchissement automatique chaque vendredi avec dates de sortie vérifiées (Deezer FR + iTunes FR + artistes suivis) et tri décroissant strict sans vieux projets
+            - Moteur audio maison `bestaudio` (`ZsoundAudioExtractor`) : extraction native multi-clients (`Opus` 48 kHz / `AAC` / `FLAC` sans ré-encodage), cache TTL partagé et badge qualité réel
+            - Zéro clip ni doublon : filtrage des clips vidéo/miniatures 16:9 et dédoublonnage strict `(titre nettoyé, artiste principal, durée ± 3 s)` dans la recherche, les albums, les playlists et les radios
+            - Égaliseur matériel 6 bandes & Bass Boost géré uniquement dans Réglages → Audio & Égaliseur, appliqué automatiquement à chaque morceau (courant, suivant, file et hors-ligne)
+            - Persistance après désinstallation : Android Auto Backup XML (hors fichiers audio lourds) + export/import `.zsound` cross-platform (iOS ↔ Android) avec retéléchargement en un tap des titres hors-ligne
           files: Zsound-android.apk
           make_latest: true
